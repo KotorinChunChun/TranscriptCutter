@@ -1,10 +1,11 @@
 import {
   ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource,
-  Input, Mp4OutputFormat, Output, QUALITY_HIGH, StreamTarget,
+  Input, Mp4OutputFormat, Output, QUALITY_HIGH,
   VideoSample, VideoSampleSink, VideoSampleSource, WebMOutputFormat,
   canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
-import type { InputAudioTrack, InputVideoTrack, StreamTargetChunk } from "mediabunny";
+import type { InputAudioTrack, InputVideoTrack } from "mediabunny";
+import { checkExportAbort, createExportStorage, exportAbortError, type ExportStorage } from './media-export-storage';
 import { buildMediaCutPlan, buildRemovedMediaPlan } from "./media-plan";
 import type { KeepSegment, MediaCutInput } from "./media-plan";
 import {measure} from '../../processing-metrics';
@@ -52,12 +53,8 @@ export interface CutMediaResult {
 }
 
 const inspectionCache = new WeakMap<File, MediaFileInspection>();
-const MEMORY_LIMIT = 256 * 1024 * 1024;
-const PAGE_SIZE = 1024 * 1024;
 const TIMESTAMP_EPSILON = 1e-9;
 
-function aborted(): DOMException { return new DOMException("動画の書き出しを中止しました。", "AbortError"); }
-function checkAbort(signal?: AbortSignal): void { if (signal?.aborted) throw aborted(); }
 function safelyDispose(input: Input): void { try { input.dispose(); } catch { /* Already disposed. */ } }
 async function supported(probe: Promise<boolean>): Promise<boolean> { try { return await probe; } catch { return false; } }
 
@@ -114,169 +111,6 @@ async function inspectMediaFileImpl(file: File): Promise<MediaFileInspection> {
   } finally { safelyDispose(input); }
 }
 
-interface ExportStorage {
-  mode: "opfs" | "memory";
-  target: StreamTarget;
-  bytes: () => number;
-  getBlob: (mimeType: string) => Promise<Blob>;
-  abort: () => Promise<void>;
-  release: () => Promise<void>;
-}
-
-type ReleaseFileLease = () => Promise<void>;
-const leasedFilePattern = /^leased-cut-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:mp4|m4a|webm)$/i;
-const fileLockName = (name: string) => `vtt-dialogue-exports:${name}`;
-
-/** A pending Web Locks callback holds the file lease until explicit release.
- * The browser releases it automatically if the owning tab/worker disappears. */
-function acquireFileLease(locks: LockManager, name: string, signal?: AbortSignal): Promise<ReleaseFileLease> {
-  let releaseGate!: () => void;
-  const gate = new Promise<void>(resolve => { releaseGate = resolve; });
-  return new Promise<ReleaseFileLease>((resolve, reject) => {
-    const job = locks.request(fileLockName(name), { mode: "exclusive", ...(signal ? { signal } : {}) }, async () => {
-      let released = false;
-      resolve(async () => {
-        if (!released) { released = true; releaseGate(); }
-        await job;
-      });
-      await gate;
-    });
-    void job.catch(reject);
-  });
-}
-
-async function removeOrphanedExports(directory: FileSystemDirectoryHandle, locks: LockManager, signal?: AbortSignal): Promise<void> {
-  const iterable = directory as FileSystemDirectoryHandle & {
-    entries?: () => AsyncIterableIterator<[string, FileSystemHandle]>;
-  };
-  if (!iterable.entries) return;
-  for await (const [name, entry] of iterable.entries()) {
-    checkAbort(signal);
-    // Legacy/unleased files are deliberately excluded: their owning tabs never
-    // promised to hold a lock, so absence of a lease proves nothing about them.
-    if (entry.kind !== "file" || !leasedFilePattern.test(name)) continue;
-    try {
-      await locks.request(fileLockName(name), { mode: "exclusive", ifAvailable: true }, async lock => {
-        if (!lock) return;
-        checkAbort(signal);
-        await directory.removeEntry(name).catch(() => {});
-      });
-    } catch {
-      checkAbort(signal);
-      // Lock access or enumeration cleanup is optional; never guess by file age.
-    }
-  }
-}
-
-async function createOpfsStorage(extension: string, signal?: AbortSignal): Promise<ExportStorage> {
-  const root = await navigator.storage.getDirectory();
-  const directory = await root.getDirectoryHandle("vtt-dialogue-exports", { create: true });
-  const id = crypto.randomUUID();
-  let name = `cut-${id}.${extension}`;
-  let releaseLease: ReleaseFileLease | undefined;
-  const locks = typeof navigator.locks?.request === "function" ? navigator.locks : undefined;
-  if (locks) {
-    const leasedName = `leased-cut-${id}.${extension}`;
-    try { releaseLease = await acquireFileLease(locks, leasedName, signal); name = leasedName; }
-    catch { checkAbort(signal); /* An unavailable lock manager uses an unpurgeable filename. */ }
-  }
-  let handle: FileSystemFileHandle | undefined;
-  let fileStream: FileSystemWritableFileStream;
-  try {
-    if (locks && releaseLease) await removeOrphanedExports(directory, locks, signal);
-    checkAbort(signal);
-    handle = await directory.getFileHandle(name, { create: true });
-    fileStream = await handle.createWritable();
-    checkAbort(signal);
-  } catch (error) {
-    if (fileStream!) await fileStream.abort().catch(() => {});
-    if (handle) await directory.removeEntry(name).catch(() => {});
-    await releaseLease?.();
-    throw error;
-  }
-  let canceled = false, closed = false, released = false, size = 0;
-  const abortFile = async () => {
-    canceled = true;
-    if (!closed) { closed = true; await fileStream.abort().catch(() => {}); }
-  };
-  const writable = new WritableStream<StreamTargetChunk>({
-    async write(chunk) {
-      checkAbort(signal);
-      if (canceled) throw aborted();
-      // Own the exact byte view: this also avoids Safari writes accidentally
-      // including bytes outside a TypedArray view's offset and length.
-      const data = new Uint8Array(chunk.data);
-      await fileStream.write({ type: "write", position: chunk.position, data });
-      size = Math.max(size, chunk.position + data.byteLength);
-    },
-    async close() {
-      if (closed) return;
-      if (canceled || signal?.aborted) return abortFile();
-      await fileStream.close(); closed = true;
-    },
-    async abort() { await abortFile(); },
-  });
-  const release = async () => {
-    if (released) return;
-    released = true;
-    try {
-      if (!closed) await abortFile();
-      await directory.removeEntry(name).catch(() => {});
-    } finally { await releaseLease?.(); }
-  };
-  return {
-    mode: "opfs", target: new StreamTarget(writable, { chunked: true, chunkSize: PAGE_SIZE }), bytes: () => size,
-    getBlob: async mimeType => { const file = await handle!.getFile(); return file.slice(0, file.size, mimeType); },
-    abort: abortFile, release,
-  };
-}
-
-function createMemoryStorage(signal?: AbortSignal): ExportStorage {
-  let size = 0, canceled = false;
-  const pages = new Map<number, Uint8Array>();
-  const writable = new WritableStream<StreamTargetChunk>({
-    write(chunk) {
-      checkAbort(signal);
-      if (canceled) throw aborted();
-      const end = chunk.position + chunk.data.byteLength;
-      if (end > MEMORY_LIMIT) throw new Error("一時保存領域を使用できず、メモリ内の出力が 256 MiB を超えました。ブラウザーの保存領域を空けるか、Chrome / Edge の通常ウィンドウで開いてください。");
-      let offset = 0;
-      while (offset < chunk.data.byteLength) {
-        const position = chunk.position + offset, pageIndex = Math.floor(position / PAGE_SIZE), inPage = position % PAGE_SIZE;
-        let page = pages.get(pageIndex);
-        if (!page) { page = new Uint8Array(PAGE_SIZE); pages.set(pageIndex, page); }
-        const length = Math.min(chunk.data.byteLength - offset, PAGE_SIZE - inPage);
-        page.set(chunk.data.subarray(offset, offset + length), inPage); offset += length;
-      }
-      size = Math.max(size, end);
-    },
-    abort() { canceled = true; pages.clear(); },
-  });
-  const release = async () => { pages.clear(); };
-  return {
-    mode: "memory", target: new StreamTarget(writable, { chunked: true, chunkSize: PAGE_SIZE }), bytes: () => size,
-    getBlob: async mimeType => {
-      const parts: BlobPart[] = [];
-      for (let start = 0; start < size; start += PAGE_SIZE) {
-        const page = pages.get(Math.floor(start / PAGE_SIZE)) ?? new Uint8Array(PAGE_SIZE);
-        parts.push(size - start >= PAGE_SIZE ? page.buffer as ArrayBuffer : page.slice(0, size - start).buffer);
-      }
-      const blob = new Blob(parts, { type: mimeType }); pages.clear(); return blob;
-    },
-    abort: async () => { canceled = true; pages.clear(); }, release,
-  };
-}
-
-async function createStorage(extension: string, signal?: AbortSignal): Promise<ExportStorage> {
-  checkAbort(signal);
-  if (typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function") {
-    try { return await createOpfsStorage(extension, signal); }
-    catch (error) { if (signal?.aborted || error instanceof DOMException && error.name === "AbortError") throw aborted(); }
-  }
-  checkAbort(signal);
-  return createMemoryStorage(signal);
-}
-
 /** One decoded video sample is held ahead to recover a zero/missing duration. */
 async function* videoSamplesForRange(track: InputVideoTrack, range: KeepSegment, signal?: AbortSignal): AsyncGenerator<VideoSample> {
   const sink = new VideoSampleSink(track);
@@ -285,7 +119,7 @@ async function* videoSamplesForRange(track: InputVideoTrack, range: KeepSegment,
   let current: VideoSample | null = null, next: VideoSample | null = null;
   const nextUnique = async (after: number): Promise<VideoSample | null> => {
     while (true) {
-      checkAbort(signal);
+      checkExportAbort(signal);
       const item = await iterator.next();
       if (item.done || !item.value) return null;
       if (item.value.timestamp > after + TIMESTAMP_EPSILON) return item.value;
@@ -296,7 +130,7 @@ async function* videoSamplesForRange(track: InputVideoTrack, range: KeepSegment,
     current = await sink.getSample(start);
     if (!current) current = await nextUnique(-Infinity);
     while (current && current.timestamp < end - TIMESTAMP_EPSILON) {
-      checkAbort(signal);
+      checkExportAbort(signal);
       next = await nextUnique(current.timestamp);
       const originalEnd = current.duration > 0 ? current.timestamp + current.duration : next?.timestamp ?? end;
       const lo = Math.max(start, current.timestamp), hi = Math.min(end, originalEnd);
@@ -350,7 +184,7 @@ async function* audioSamplesForRange(track: InputAudioTrack, range: KeepSegment,
     }
     for await (const original of iterator) {
       try {
-        checkAbort(signal);
+        checkExportAbort(signal);
         if (original.timestamp <= lastTimestamp + TIMESTAMP_EPSILON) continue;
         lastTimestamp = original.timestamp;
         const sample = trim(original);
@@ -362,7 +196,7 @@ async function* audioSamplesForRange(track: InputAudioTrack, range: KeepSegment,
 
 async function renderCutMediaImpl(options: RenderCutMediaOptions): Promise<CutMediaResult> {
   const { file, cuts, subtitleEndMs, format, signal, onProgress } = options;
-  checkAbort(signal);
+  checkExportAbort(signal);
   if (!Number.isSafeInteger(subtitleEndMs) || subtitleEndMs < 0) {
     throw new Error("VTTの終了時刻を、0以上の整数ミリ秒で指定してください。");
   }
@@ -394,7 +228,7 @@ async function renderCutMediaImpl(options: RenderCutMediaOptions): Promise<CutMe
   try {
     progress(0, "動画を確認中", true);
     const info = inspectionCache.get(file) ?? await analyzeInput(input);
-    inspectionCache.set(file, info); checkAbort(signal);
+    inspectionCache.set(file, info); checkExportAbort(signal);
     if (!info.videoDecodable) throw new Error("このブラウザーでは元ファイルの映像をデコードできません。対応する Chrome / Edge で開くか、元動画の形式を確認してください。");
     if (!info.audioDecodable) throw new Error("このブラウザーでは元ファイルの音声をデコードできません。音声を省略せず処理を中止しました。");
     if (format === "mp4" && !info.mp4Supported) throw new Error("このブラウザーでは、この映像・音声構成の MP4 を作成できません。WebM を選択してください。");
@@ -405,7 +239,7 @@ async function renderCutMediaImpl(options: RenderCutMediaOptions): Promise<CutMe
     const mimeType = `${info.hasVideo ? "video" : "audio"}/${format === "mp4" ? "mp4" : "webm"}`;
     const [videoTrack, audioTrack] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
     progress(0, "保存先を準備中", true);
-    storage = await createStorage(extension, signal); checkAbort(signal);
+    storage = await createExportStorage(extension, signal); checkExportAbort(signal);
     output = new Output({
       format: format === "mp4" ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(),
       target: storage.target,
@@ -420,7 +254,7 @@ async function renderCutMediaImpl(options: RenderCutMediaOptions): Promise<CutMe
     let videoCount = 0, audioCount = 0, processedSeconds = 0;
     const totalSeconds = plan.outputDurationMs / 1000;
     for (const range of plan.keep) {
-      checkAbort(signal);
+      checkExportAbort(signal);
       const videoIterator = videoTrack ? videoSamplesForRange(videoTrack, range, signal) : null;
       const audioIterator = audioTrack ? audioSamplesForRange(audioTrack, range, signal, normalizeMutes(options.mutes??[])) : null;
       let firstVideoInRange = true;
@@ -428,7 +262,7 @@ async function renderCutMediaImpl(options: RenderCutMediaOptions): Promise<CutMe
         let nextVideo = videoIterator ? await videoIterator.next() : null;
         let nextAudio = audioIterator ? await audioIterator.next() : null;
         while (nextVideo && !nextVideo.done || nextAudio && !nextAudio.done) {
-          checkAbort(signal);
+          checkExportAbort(signal);
           const video = nextVideo && !nextVideo.done ? nextVideo.value : null;
           const audio = nextAudio && !nextAudio.done ? nextAudio.value : null;
           // Merge two bounded iterators by output presentation time so neither
@@ -453,14 +287,14 @@ async function renderCutMediaImpl(options: RenderCutMediaOptions): Promise<CutMe
     if (videoSource && !videoCount) throw new Error("残す区間に映像フレームがありません。カット区間を確認してください。");
     if (audioSource && !audioCount) throw new Error("残す区間に音声サンプルがありません。音声を省略せず処理を中止しました。");
     videoSource?.close(); audioSource?.close();
-    checkAbort(signal); progress(0.99, "ファイルを仕上げています", true);
-    await output.finalize(); checkAbort(signal);
-    const blob = await storage.getBlob(mimeType); checkAbort(signal);
+    checkExportAbort(signal); progress(0.99, "ファイルを仕上げています", true);
+    await output.finalize(); checkExportAbort(signal);
+    const blob = await storage.getBlob(mimeType); checkExportAbort(signal);
     successful = true; progress(1, "完了", true);
     return { blob, extension, mimeType, durationMs: plan.outputDurationMs, cutDurationMs: plan.cutDurationMs, storageMode: storage.mode, release: storage.release };
   } catch (error) {
     await cancel();
-    if (signal?.aborted || error instanceof DOMException && error.name === "AbortError") throw aborted();
+    if (signal?.aborted || error instanceof DOMException && error.name === "AbortError") throw exportAbortError();
     if (error instanceof Error && /[\u3040-\u30ff\u3400-\u9fff]/.test(error.message)) throw error;
     throw new Error(`動画を書き出せませんでした。${error instanceof Error ? error.message : "ブラウザーの対応形式と保存領域を確認してください。"}`);
   } finally {
