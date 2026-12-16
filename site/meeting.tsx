@@ -6,7 +6,8 @@ import {MeetingPicker} from './meeting-picker';
 import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
 import {SpeakerDialog} from './meeting-speakers';
 import {restoreLocal,type LocalReport} from './src/lib/meeting-speakers';
-import {Pencil,Undo2} from 'lucide-react';
+import {Pencil,Undo2,AudioLines} from 'lucide-react';
+import {useSpeakingNames} from './meeting-playback';
 import {ReportMenu,download} from './meeting-export';
 import './meeting.css';
 
@@ -139,7 +140,8 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   const [duration,setDuration] = useState(report.duration);
   const [time,setTime] = useState(0);
   const [tab,setTab] = useState(0);
-  const [editing,setEditing]=useState(false);
+  const [editing,setEditing]=useState<string|null>(null);
+  const [rate,setRate]=useState(1);
   const [undo,setUndo]=useState<Report|null>(null);
   const [query,setQuery] = useState('');
   const [instruction,setInstruction] = useState(report.instruction);
@@ -150,6 +152,21 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   const controller = useRef<AbortController|null>(null);
   const list = useRef<HTMLDivElement>(null);
   const stats = useMemo(() => speakerStats(rows),[rows]);
+  const speaking=useSpeakingNames(player,url,active,stats.speakers);
+  function editSpeaker(name:string) {
+    player.current?.pause();
+    setEditing(name);
+  }
+  function changeRate(speed:number) {
+    const video=player.current;
+    if(!video)return;
+    try {
+      video.playbackRate=speed;
+      setRate(video.playbackRate);
+    } catch {
+      setError('この環境では指定した再生速度を使用できません。');
+    }
+  }
   const title = report.title.replace(/\.(mp4|m4a|wav|webm|mp3|vtt|mov|mkv|ogg)$/i,'');
   useEffect(() => {
     const href = media ? URL.createObjectURL(media) : local ? '/meeting/media' : '';
@@ -239,8 +256,8 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   },[tab,time,filtered,rows]);
 
   return <>
-    {editing&&active&&<SpeakerDialog report={report} close={()=>setEditing(false)} save={next=>{
-      setUndo(report);onReport(next);setEditing(false);
+    {editing!==null&&active&&<SpeakerDialog report={report} initialName={editing} close={()=>setEditing(null)} save={next=>{
+      setUndo(report);onReport(next);setEditing(null);
     }}/>}
     <header className="meeting-head">
       <h2 title={report.title}>{title}</h2>
@@ -254,16 +271,29 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
         {url ? <video ref={player} src={url} controls playsInline preload="metadata"
           onError={()=>setError('このメディアを再生できません。動画または音声をドロップしてください。')}
           onLoadedMetadata={e => {if (Number.isFinite(e.currentTarget.duration)) setDuration(Math.max(report.duration,e.currentTarget.duration));}}
+          onRateChange={e=>setRate(e.currentTarget.playbackRate)}
           onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/> :
           <div className="meeting-media">動画または音声をドロップして再生</div>}
+        {url&&<div className="meeting-speed" role="group" aria-label="再生速度">
+          <strong>再生速度</strong>
+          {[1,2,3,4].map(speed=><button key={speed} aria-pressed={rate===speed}
+            onClick={()=>changeRate(speed)}>{speed}倍</button>)}
+          <span>{clock(time)} / {clock(duration)}</span>
+        </div>}
         <div className="meeting-tracks">
           <div className="meeting-caption"><strong>話者別タイムライン</strong>
-            <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>{player.current?.pause();setEditing(true);}}><Pencil size={16}/>話者名の変更・統合</button>
+            <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>editSpeaker('')}><Pencil size={16}/>話者名の変更・統合</button>
             {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}><Undo2 size={16}/>変更を戻す</button>}
-            <span>{clock(time)} / {clock(duration)}</span></div>
+            {!url&&<span>{clock(time)} / {clock(duration)}</span>}</div>
           <input aria-label="再生位置" type="range" min={0} max={duration} step={0.1} value={time} onChange={e=>seek(Number(e.target.value))}/>
           {stats.speakers.map((s,i)=><div key={s.name} className="meeting-speaker">
-            <div><i style={{background:colors[i%colors.length]}}/><strong>{s.name}</strong>
+            <div><i style={{background:colors[i%colors.length]}}/>
+              <button className="meeting-speaker-name" disabled={!!progress} aria-haspopup="dialog"
+                aria-label={s.name+'の話者名を変更'} aria-current={speaking.has(s.name)?'true':undefined}
+                onClick={()=>editSpeaker(s.name)}>
+                <strong>{s.name}</strong>
+                {speaking.has(s.name)?<AudioLines size={18} aria-hidden="true"/>:<Pencil size={15} aria-hidden="true"/>}
+              </button>
               <span>{clock(s.seconds)}</span><b>{s.percent.toFixed(1)}%</b></div>
             <button className="meeting-lane" aria-label={s.name+'の発言位置'} onClick={e=>{
               const box=e.currentTarget.getBoundingClientRect();

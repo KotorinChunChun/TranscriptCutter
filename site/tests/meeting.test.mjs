@@ -124,3 +124,23 @@ test('report text and transcript stay separate after speaker merge and after reo
   assert.match(meetingText(saved),/司会 \| 00:00:07 \| 100.0%/);
   assert.doesNotMatch(meetingHtml(reportContent(saved)),/発言その|進行役/);
 });
+
+import {speakerIndex} from '../src/lib/meeting-speakers.ts';
+import {findActiveTimedItems} from '../src/lib/transcript-playback.ts';
+
+test('timeline shows simultaneous speakers, exact boundaries, silence and merged names',()=>{
+  const report=meetingFromSegments('再生試験',[
+    {start:0,end:7,speaker:'甲 / 乙',text:'重なり',speakerIntervals:[
+      {start:0.5,end:4,speaker:'甲'},{start:2,end:5,speaker:'乙'}]},
+    {start:6,end:6.25,speaker:'甲',text:'短い発言'}]);
+  const active=(r,ms)=>findActiveTimedItems(speakerIndex(speakerStats(r.rows).speakers),ms).map(a=>a.speaker);
+  assert.deepEqual(active(report,499),[]);
+  assert.deepEqual(active(report,500),['甲']);
+  assert.deepEqual(active(report,2000),['甲','乙']);
+  assert.deepEqual(active(report,4000),['乙']);
+  assert.deepEqual(active(report,5000),[]);
+  assert.deepEqual(active(report,6200),['甲']);
+  assert.deepEqual(active(report,6250),[]);
+  const merged=renameMeetingSpeakers(report,new Set(['甲','乙']),'司会');
+  assert.deepEqual(active(merged,2000),['司会']);
+});

@@ -1,5 +1,6 @@
 import {sha256} from '@noble/hashes/sha2.js';
 import {bytesToHex} from '@noble/hashes/utils.js';
+import {buildTimedItemIndex} from './transcript-playback';
 import type {Report,Note} from './meeting';
 
 export type LocalReport = Report & {originalKey?:string};
@@ -47,4 +48,11 @@ export function renameMeetingSpeakers(report:Report,selected:ReadonlySet<string>
   const {notes,tasks,custom}=report.summary;
   return {...report,rows,summary:{notes:notes.map(note),custom:custom.map(note),
     tasks:tasks.map(t=>({...t,title:reference(t.title),owner:parts(t.owner).every(part=>names.has(part))?label(t.owner):reference(t.owner)}))}};
+}
+
+// Use the same merged intervals that are drawn on the speaker lanes.
+export function speakerIndex(speakers:readonly {name:string;ranges:readonly {start:number;end:number}[]}[]) {
+  return buildTimedItemIndex(speakers.flatMap(s=>s.ranges.map(r=>({
+    speaker:s.name,start:r.start*1000,end:r.end*1000
+  }))));
 }

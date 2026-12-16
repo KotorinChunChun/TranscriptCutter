@@ -1,12 +1,21 @@
-import {useMemo,useState} from 'react';
+import {useMemo,useState,useEffect,useRef} from 'react';
 import {Modal} from './components/editor-ui';
 import {meetingSpeakers,renameMeetingSpeakers} from './src/lib/meeting-speakers';
 import type {Report} from './src/lib/meeting';
 
-export function SpeakerDialog({report,close,save}:{report:Report;close:()=>void;save:(next:Report)=>void}) {
+export function SpeakerDialog({report,initialName,close,save}:{report:Report;initialName:string;close:()=>void;save:(next:Report)=>void}) {
   const names=useMemo(()=>meetingSpeakers(report),[report]);
-  const [selected,setSelected]=useState(new Set<string>());
-  const [value,setValue]=useState('');
+  // The shared lane for unidentified compound voices has no individual name to preselect.
+  const initial=names.has(initialName)?initialName:'';
+  const [selected,setSelected]=useState(()=>new Set(initial?[initial]:[]));
+  const [value,setValue]=useState(initial);
+  const input=useRef<HTMLInputElement>(null);
+  useEffect(()=>{
+    if(!initial)return;
+    input.current?.focus();
+    input.current?.select();
+    input.current?.closest('.modal-body')?.querySelector('input:checked')?.scrollIntoView({block:'nearest'});
+  },[initial]);
   const [error,setError]=useState('');
   const name=value.trim();
   const merging=selected.size>1 || (!!name&&names.has(name)&&!selected.has(name));
@@ -35,7 +44,7 @@ export function SpeakerDialog({report,close,save}:{report:Report;close:()=>void;
         </label>)}
       </div>
       <label className="meeting-new-name">変更後の話者名
-        <input value={value} maxLength={100} onChange={e=>{setValue(e.target.value);setError('');}}/>
+        <input ref={input} value={value} maxLength={100} onChange={e=>{setValue(e.target.value);setError('');}}/>
       </label>
       {name&&changed&&<p className="meeting-name-preview">{merging?'統合':'変更'}　{[...new Set([...selected,...(names.has(name)?[name]:[])])].join('、')} → <strong>{name}</strong></p>}
       {error&&<p role="alert">{error}</p>}
