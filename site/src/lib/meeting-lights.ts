@@ -121,3 +121,15 @@ export function assignLights(report:Report,lights:readonly Light[],names:Readonl
   });
   return {next:{...report,rows},changes};
 }
+
+// Keep uncertain reads out of both automatic assignment and cached suggestions.
+export function badgeName(text:string,confidence:number) {
+  if(!Number.isFinite(confidence)||confidence<70)return '';
+  const name=text.trim().replace(/ +/g,' ').replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu,'$1');
+  if(name.length>100||!/\p{L}/u.test(name)||/[^\p{L}\p{M}\p{N} 　・ー々.＿_()（）'’\-]/u.test(name))return '';
+  return name;
+}
+
+export function agreedName(readings:readonly string[]) {
+  return readings.find((name,i)=>name&&readings.indexOf(name)!==i)??'';
+}

@@ -263,7 +263,7 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   return <>
     {visual&&active&&<LightDialog report={report} file={media} cached={lastScan} remember={setLastScan} duration={player.current?.duration||duration}
       position={player.current?.currentTime??time} close={()=>setVisual(false)}
-      apply={next=>{setUndo(report);onReport(next);setVisual(false);}} onBusy={onBusy}/>}
+      apply={(next,original,automatic)=>{setUndo(original);onReport(next);if(!automatic)setVisual(false);}} onBusy={onBusy}/>}
     {editing!==null&&active&&<SpeakerDialog report={report} initialName={editing} close={()=>setEditing(null)} save={next=>{
       setUndo(report);onReport(next);setEditing(null);
     }}/>}

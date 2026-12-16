@@ -2,9 +2,9 @@ import {ALL_FORMATS,BlobSource,CanvasSink,Input,UrlSource} from 'mediabunny';
 import type {Report} from './src/lib/meeting';
 import {badgeDetector,sameBadge,sampleWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
 
-type Label={id:number;image:string;at:number;seconds:number;count:number};
-export type Scan={labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
-export type ScanProgress={done:number;total:number;time:number};
+type Label={name?:string;id:number;image:string;at:number;seconds:number;count:number};
+export type Scan={ocrFailed?:boolean;labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
+export type ScanProgress={ocr?:boolean;done:number;total:number;time:number};
 
 function thumbnail(image:ImageData,b:Badge) {
   const canvas=document.createElement('canvas');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
+import {agreedName,badgeName,badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
 import {meetingFromSegments,readMeeting,speakerStats,transcriptText,reportContent} from '../src/lib/meeting.ts';
 
 const scan=badgeDetector(320,180,'blue');
@@ -52,4 +52,18 @@ test('sampling respects the media boundary, skips gaps and avoids duplicate vote
   assert.deepEqual(windows.at(-1),{start:10,end:10.25});
   assert.ok(windows.every((w,i)=>!i||windows[i-1].end<=w.start));
   assert.throws(()=>sampleWindows([{start:0,end:1e7}],0,1e7));
+});
+
+test('automatic badge names normalize Japanese lettering and reject uncertain or unsafe text',()=>{
+  assert.equal(badgeName(' 第 一 会 議 室\n',88),'第一会議室');
+  assert.equal(badgeName('Room  A',85),'Room A');
+  assert.equal(badgeName('司会',69),'');
+  assert.equal(badgeName('会場',NaN),'');
+  for(const value of ['','123','A / B','A\nB','<span>','A'.repeat(101)])assert.equal(badgeName(value,98),'');
+});
+
+test('a single plausible misread cannot override the acoustic speaker',()=>{
+  assert.equal(agreedName(['別名','会議室','会議室']),'会議室');
+  assert.equal(agreedName(['','会議室','']),'');
+  assert.equal(agreedName(['甲','乙','丙']),'');
 });

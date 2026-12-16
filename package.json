@@ -29,9 +29,12 @@
   },
   "dependencies": {
     "@noble/hashes": "2.0.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/jpn": "1.0.0",
     "lucide-react": "1.31.0",
     "mediabunny": "1.65.2",
     "react": "19.2.6",
-    "react-dom": "19.2.6"
+    "react-dom": "19.2.6",
+    "tesseract.js": "7.0.0"
   }
 }
