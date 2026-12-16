@@ -22,7 +22,7 @@ header p,footer{color:#47615e;font-variant-numeric:tabular-nums}section{margin-t
 h2{font-size:21px;line-height:1.5;margin-bottom:10px;color:#075744;display:flex;align-items:center;gap:12px;break-after:avoid}
 h2 b{font-size:16px;color:#167667;letter-spacing:.06em}article{padding:14px 0;border-bottom:1px solid #dee9e6;break-inside:avoid}
 h3{font-size:18px;line-height:1.6}article p,blockquote{white-space:pre-wrap;margin-top:6px}
-time{float:right;margin-left:12px;color:#276297;font-variant-numeric:tabular-nums}
+.source{color:#276297;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .tasks article{border:0;border-left:4px solid #d79e43;background:#fff8ea;margin:10px 0;padding:12px 16px}
 blockquote{margin:0;padding:8px 14px;background:#eef5f7;border-left:4px solid #97bdcb}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
@@ -39,6 +39,6 @@ footer{margin-top:12px}@media(max-width:600px){main{margin:0;padding:16px}td:nth
 <footer>${escape(view.legend)}</footer></section>
 ${view.sections.map((s,i)=>`<section class="${i===1?'tasks':'notes'}"><h2><b>0${i+2}</b>${s.title}</h2>
 ${i===2&&view.instruction?'<blockquote>'+escape(view.instruction)+'</blockquote>':''}
-${s.entries.map(e=>`<article><time>${e.time}</time><h3>${escape(e.title)}</h3><p>${escape(e.detail)}</p></article>`).join('')||'<p>'+s.empty+'</p>'}
+${s.entries.map(e=>`<article><div class="source"><time>${e.time}</time>　${escape(e.voices)}</div><h3>${escape(e.title)}</h3><p>${escape(e.detail)}</p></article>`).join('')||'<p>'+s.empty+'</p>'}
 </section>`).join('')}</main></body></html>`;
 }

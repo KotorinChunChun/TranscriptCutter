@@ -1,5 +1,6 @@
 import {useRef,useState,type RefObject} from 'react';
 import type {MeetingSource} from './meeting';
+import {readMediaBlob,progressLabel,type TransferProgress} from './src/lib/meeting-progress';
 import {confirmAction,fileKey} from './browser';
 import {meetingFromVtt,meetingVtt,type Report} from './src/lib/meeting';
 import {download} from './meeting-export';
@@ -27,6 +28,12 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
   const [source,setSource]=useState<MeetingSource|null>(null);
   const [problem,setProblem]=useState('');
   const [loading,setLoading]=useState(false);
+  const [progress,setProgress]=useState<TransferProgress>({stage:'会議データを確認中'});
+  const reportStage=(text:string)=>setProgress({stage:text});
+  async function checkpoint(ed:EditorBridge) {
+    reportStage('現在の編集を保存ポイントに記録中');
+    await ed.checkpoint();
+  }
   const [shared,setShared]=useState<{source:MeetingSource;loaded:boolean}|null>(null);
   const controller=useRef<AbortController|null>(null);
   const cache=useRef<{key:string;file:File}|null>(null);
@@ -42,11 +49,10 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     const key=JSON.stringify([info.name,input.originalKey??linkMeeting(input.report).key]);
     if(cache.current?.key===key)return cache.current.file;
     // Large startup recordings are fetched as blobs only on handoff, never on page load.
+    reportStage('元動画に接続中');
     const response=await fetch('/meeting/media',{signal});
-    if(!response.ok)throw Error('起動時の動画を取得できません。元のMP4を指定してください。');
-    const blob=await response.blob();
-    signal.throwIfAborted();
-    if(!blob.size)throw Error('動画の内容が空です。');
+    const blob=await readMediaBlob(response,signal,setProgress);
+    reportStage('動画を編集用に準備中');
     const file=new File([blob],info.name,{type:blob.type,lastModified:0});
     cache.current={key,file};
     return file;
@@ -58,6 +64,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     try {
       setProblem('');
       if(meetingBusy)throw Error('会議の処理が完了してから引き継いでください。');
+      reportStage('会議データを確認中');
       setLoading(true);
       await action(c.signal);
     } catch(e) {
@@ -73,13 +80,15 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
         if(!explicit){show(stage);return;}
         if(!await confirmAction('現在の編集を保存ポイントに残し、この会議の字幕と動画に切り替えますか？'))return;
       }
+      reportStage('字幕と話者を整理中　'+source.report.rows.length+'件');
       const link=linkMeeting(source.report);
       const editing=linked?syncVoices(ed.editing,ed.link!,source.report):newEditing(source.report);
       if(!linked||editing!==ed.editing) {
         const file=linked?ed.file:await mediaFor(source,signal);
         signal.throwIfAborted();
-        if(ed.occupied)await ed.checkpoint();
+        if(ed.occupied)await checkpoint(ed);
         signal.throwIfAborted();
+        reportStage('字幕と動画を編集画面へ反映中');
         ed.install(editing,file,link);
       }
       show(stage);
@@ -95,6 +104,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
       signal.throwIfAborted();
       const editing=linked?syncVoices(ed.editing,ed.link!,report):newEditing(report);
       const media=movie(source);
+      reportStage('会議と編集内容を書き出し中');
       const project:MeetingProject={format:'tc-meeting-project-1',report,editing,
         media:linked&&ed.file?{name:ed.file.name,size:ed.file.size}:media};
       const name=report.title.replace(/\.[^.]+$/,'')+'.meeting-project.json';
@@ -116,8 +126,9 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
         if(expected&&!matchesMovie(expected,file))throw Error('プロジェクトに対応する元動画・音声「'+expected.name+'」を一緒に指定してください。');
         if(!await confirmAction('会議と編集を復元しますか？ 現在の会議を残す場合は先にプロジェクトを保存してください。'+(ed.occupied?'現在の編集は保存ポイントに残します。':'')))return;
         signal.throwIfAborted();
-        if(ed.occupied)await ed.checkpoint();
+        if(ed.occupied)await checkpoint(ed);
         signal.throwIfAborted();
+        reportStage('会議と編集を復元中');
         ed.install(project.editing,file,linkMeeting(project.report));
         restored={report:project.report,media:file};
       });
@@ -174,7 +185,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
       show(1);
     });
   }
-  return {actions,setSource,toEditor,toMeeting,toRecognition,loading,problem,clear:()=>setProblem(''),
+  return {actions,setSource,toEditor,toMeeting,toRecognition,loading,progress,label:progressLabel(progress),problem,clear:()=>setProblem(''),
     cancel:()=>controller.current?.abort(),
     shared:shared&&{report:shared.source.report,load:!shared.loaded&&movie(shared.source)?()=>toRecognition(false,shared.source):undefined,
       download:()=>download('共有字幕.vtt',meetingVtt(shared.source.report),'text/vtt;charset=utf-8')}};

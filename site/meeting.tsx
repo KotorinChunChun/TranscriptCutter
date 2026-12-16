@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {FolderOpen, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
-import {clock, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
+import {buildTimedItemIndex,findActiveTimedItems} from './src/lib/transcript-playback';
+import {clock, readMeeting, sourceSpeakers, speakerStats, type Report, type Summary} from './src/lib/meeting';
 import {restoredWorkspace, useWorkspaceSave} from './workspace-storage';
 import {MeetingPicker} from './meeting-picker';
 import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
@@ -181,7 +182,9 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   const [instruction,setInstruction] = useState(report.instruction);
   const [progress,setProgress] = useState('');
   const [error,setError] = useState('');
-  const [focus,setFocus] = useState<number|null>(null);
+  const [narrow,setNarrow]=useState(false);
+  const [cursor,setCursor]=useState(-1);
+  const highlight=useRef<number[]>([]);
   const [session] = useState(() => crypto.randomUUID());
   const controller = useRef<AbortController|null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -210,11 +213,17 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   }, [media,local]);
   useEffect(() => {if (!active) player.current?.pause();},[active]);
   useEffect(() => () => controller.current?.abort(),[]);
-  useEffect(() => {
-    if (tab === 3 && focus !== null) {
-      list.current?.querySelector(`[data-row="${focus}"]`)?.scrollIntoView({block:'center'});
-    } else list.current?.scrollTo(0,0);
-  },[tab,focus]);
+  function reveal(index:number) {
+    const pane=list.current,el=pane?.querySelector<HTMLElement>('[data-row="'+index+'"]');
+    if(!pane||!el)return;
+    const rect=el.getBoundingClientRect(),box=pane.getBoundingClientRect();
+    if(rect.top<box.top||rect.bottom>box.bottom)
+      pane.scrollTop+=rect.top-box.top-Math.max(0,(box.height-rect.height)*.35);
+  }
+  useLayoutEffect(()=>{
+    highlight.current=[];
+    list.current?.scrollTo(0,0);
+  },[tab,narrow]);
 
   function seek(at: number) {
     setTime(at);
@@ -225,10 +234,8 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   }
   function jump(index:number) {
     seek(rows[index].start);
-    setFocus(index);
-    setQuery('');
+    setQuery('');setCursor(-1);setNarrow(false);
     setTab(3);
-    if (focus === index) list.current?.querySelector(`[data-row="${index}"]`)?.scrollIntoView({block:'center'});
   }
   async function generate() {
     if (controller.current) return;
@@ -271,24 +278,42 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
     }
   }
 
-  const stamp = (i:number) => <button className="meeting-stamp" onClick={() => jump(i)}>
-    <Clock3 size={16}/>{clock(rows[i].start)}</button>;
-  const mapped = useMemo(() => rows.map((row,index) => ({row,index})),[rows]);
-  const filtered = useMemo(() => mapped.filter(({row}) => (row.speaker+' '+row.text).toLowerCase().includes(query.toLowerCase())),[mapped,query]);
+  const names=useMemo(()=>sourceSpeakers(rows),[rows]);
+  const stamp = (i:number) => <div className="meeting-source"><button className="meeting-stamp" onClick={() => jump(i)}>
+    <Clock3 size={16}/>{clock(rows[i].start)}</button><span>{names(i)}</span></div>;
+  const mapped=useMemo(()=>rows.map((row,index)=>({row,index,start:row.start,end:row.end})),[rows]);
+  const term=query.trim().toLowerCase();
+  const matches=useMemo(()=>term?mapped.filter(({row})=>(row.speaker+' '+row.text).toLowerCase().includes(term)):[],[mapped,term]);
+  const filtered=narrow&&term?matches:mapped;
+  const timed=useMemo(()=>buildTimedItemIndex(filtered),[filtered]);
+  function nextResult() {
+    if(!matches.length)return;
+    const next=matches.find(item=>item.index>cursor)??matches[0];
+    setCursor(next.index);
+    setTime(next.start);
+    if(player.current)player.current.currentTime=next.start;
+    reveal(next.index);
+  }
   const notes = tab === 0 ? summary?.notes : summary?.custom;
-  const transcript = useMemo(() => tab !== 3 ? null : filtered.map(({row,index}) =>
-    <article key={index} data-row={index}>
-      <strong>{row.speaker}</strong> <button className="meeting-stamp" onClick={()=>seek(row.start)}>{clock(row.start)}</button>
+  const transcript=useMemo(()=>tab!==3?null:filtered.map(({row,index},i)=>{
+    const prev=filtered[i-1];
+    const repeat=prev&&prev.index===index-1&&prev.row.speaker===row.speaker;
+    return <article key={index} data-row={index} className="meeting-turn">
+      {!repeat&&<strong>{row.speaker}</strong>}
+      <button className="meeting-stamp" aria-label={clock(row.start)+' '+row.speaker} onClick={()=>seek(row.start)}>{clock(row.start)}</button>
       <p>{row.text}</p>
-    </article>),[filtered,tab]);
-  useEffect(() => {
-    if (tab !== 3 || !list.current) return;
-    const elements = list.current.querySelectorAll<HTMLElement>('[data-row]');
-    for (const element of elements) {
-      const row = rows[Number(element.dataset.row)];
-      element.classList.toggle('playing', time >= row.start && time < row.end);
-    }
-  },[tab,time,filtered,rows]);
+    </article>;
+  }),[filtered,tab]);
+  useLayoutEffect(()=>{
+    const pane=list.current;
+    if(tab!==3||!active||!pane)return;
+    const current=findActiveTimedItems(timed,time);
+    const last=current.at(-1)?.index;
+    if(highlight.current.at(-1)!==last&&last!==undefined)reveal(last);
+    for(const i of highlight.current)if(!current.some(c=>c.index===i))pane.querySelector('[data-row="'+i+'"]')?.classList.remove('playing');
+    for(const item of current)pane.querySelector('[data-row="'+item.index+'"]')?.classList.add('playing');
+    highlight.current=current.map(item=>item.index);
+  },[active,tab,time,timed]);
 
   return <>
     {visual&&active&&<LightDialog report={report} file={media} cached={lastScan} remember={setLastScan} duration={player.current?.duration||duration}
@@ -319,15 +344,13 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
           onRateChange={e=>setRate(e.currentTarget.playbackRate)}
           onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/> :
           <div className="meeting-media">動画または音声をドロップして再生</div>}
-        {url&&<div className="meeting-speed" role="group" aria-label="再生速度">
-          <strong>再生速度</strong>
-          {[1,2,3,4].map(speed=><button key={speed} aria-pressed={rate===speed}
-            onClick={()=>changeRate(speed)}>{speed}倍</button>)}
-          <span>{clock(time)} / {clock(duration)}</span>
-        </div>}
         {audio.error&&<span role="alert">{audio.error}</span>}
         <div className="meeting-tracks">
           <div className="meeting-caption"><strong>話者別タイムライン</strong>
+            {url&&<select className="meeting-rate" aria-label="再生速度" value={rate} onChange={e=>changeRate(Number(e.target.value))}>
+              {[1,2,3,4].map(speed=><option key={speed} value={speed}>{speed===1?'等倍速':speed+'倍速'}</option>)}
+              {![1,2,3,4].includes(rate)&&<option value={rate}>{rate}倍速</option>}
+            </select>}
             {url&&(audio.selection.solo!==null||audio.selection.muted.size>0)&&
               <button onClick={audio.reset} title="全員に戻す" aria-label="全員に戻す"><Volume2 size={18}/></button>}
             <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>editSpeaker('')}><Pencil size={16}/>話者名の変更・統合</button>
@@ -361,8 +384,6 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
               <i style={{left:time/duration*100+'%'}}/>
             </button>
           </div>)}
-          <p>延べ発言時間 {clock(stats.total)} に対する割合。同時発話は各話者に計上します。
-            {stats.estimated>0 && ` ${stats.estimated}件は字幕時刻から推定。`}</p>
         </div>
       </div>
       <div className="meeting-right">
@@ -370,7 +391,14 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
           const Icon=icons[i];
           return <button key={name} aria-pressed={tab===i} onClick={()=>setTab(i)}><Icon size={17}/>{name}</button>;
         })}</div>
-        {tab===3 && <input type="search" placeholder="発言・話者を検索" aria-label="発言・話者を検索" value={query} onChange={e=>setQuery(e.target.value)}/>}
+        {tab===3&&<div className="meeting-search">
+          <input type="search" placeholder="発言・話者を検索" aria-label="発言・話者を検索" value={query}
+            onChange={e=>{setQuery(e.target.value);setNarrow(false);setCursor(-1);}}
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)nextResult();}}/>
+          {term&&<span role="status">{matches.length}件</span>}
+          <button disabled={!matches.length} onClick={nextResult}>次へジャンプ</button>
+          <button aria-pressed={narrow} disabled={!term} onClick={()=>setNarrow(!narrow)}>{narrow?'絞り込み解除':'絞り込み'}</button>
+        </div>}
         <div className="meeting-list" ref={list}>
           {tab!==3 && !summary && <p>「要約を作成」で会議のメモと今後のタスクをまとめます。</p>}
           {tab===2 && summary && <p>{report.instruction || '下の欄に要約の指示を入力してください。'}</p>}

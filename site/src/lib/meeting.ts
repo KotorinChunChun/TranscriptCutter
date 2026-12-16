@@ -110,11 +110,13 @@ export function clock(seconds: number) {
 export function reportContent(report:Report) {
   const {rows,summary}=report;
   const stats=speakerStats(rows);
-  const note=(n:Note)=>({title:n.title,detail:n.detail,time:clock(rows[n.source].start)});
+  const names=sourceSpeakers(rows);
+  const stamp=(index:number)=>({time:clock(rows[index].start),voices:names(index)});
+  const note=(n:Note)=>({title:n.title,detail:n.detail,...stamp(n.source)});
   const sections=[
     {title:'会議のメモ',entries:summary?.notes.map(note)??[],empty:summary?'メモはありません。':'要約は未作成です。'},
     {title:'今後のタスク',entries:summary?.tasks.map(t=>({
-      title:t.title,detail:'担当　'+(t.owner||'未定')+'　　期限　'+(t.due||'未定'),time:clock(rows[t.source].start)
+      title:t.title,detail:'担当　'+(t.owner||'未定')+'　　期限　'+(t.due||'未定'),...stamp(t.source)
     }))??[],empty:summary?'明示されたタスクはありません。':'タスクは未抽出です。'}
   ];
   if(summary&&(report.instruction||summary.custom.length)) {
@@ -142,7 +144,7 @@ export function meetingText(report:Report) {
     lines.push('','## '+section.title,'');
     if(i===2&&view.instruction)lines.push('> '+md(view.instruction),'');
     if(!section.entries.length)lines.push(section.empty);
-    for(const e of section.entries)lines.push((i===1?'- [ ] ':'- ')+e.time+' **'+md(e.title)+'**　'+md(e.detail),'');
+    for(const e of section.entries)lines.push((i===1?'- [ ] ':'- ')+e.time+'　'+md(e.voices)+' **'+md(e.title)+'**　'+md(e.detail),'');
   });
   lines.push('','## 話者別の発言時間','','| 話者 | 発言時間 | 比率 |','| --- | ---: | ---: |');
   for(const s of view.speakers)lines.push('| '+md(s.name)+' | '+s.duration+' | '+s.percent+'% |');
@@ -161,4 +163,25 @@ export function meetingVtt(report:Report) {
     return {id,sourceIds:[id],sourceCount:1,start,end:Math.max(start+1,Math.round(row.end*1000)),
       speaker:row.speaker,text:row.text};
   }),{speakerFormat:'voice'});
+}
+
+// A summary points to one subtitle, but another microphone may overlap it.
+export function sourceSpeakers(rows:readonly Utterance[]) {
+  const spans=rows.flatMap(row=>row.intervals.length?row.intervals:[row]).sort((a,b)=>a.start-b.start);
+  const ends:number[]=[];
+  for(const span of spans)ends.push(Math.max(ends.at(-1)??0,span.end));
+  return (index:number)=>{
+    const row=rows[index];
+    let low=0,high=spans.length;
+    while(low<high) {
+      const mid=(low+high)>>>1;
+      if(ends[mid]<=row.start)low=mid+1;else high=mid;
+    }
+    const names=new Set<string>();
+    for(let i=low;i<spans.length&&spans[i].start<row.end;i++) {
+      const span=spans[i];
+      if(span.end>row.start)for(const name of span.speaker.split(/\s+\/\s+/))names.add(name);
+    }
+    return [...names].join('、');
+  };
 }

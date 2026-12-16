@@ -67,7 +67,11 @@ function Workbench({onReset}:{onReset:()=>void}){
  <div className="workflow-pane" hidden={stage!==4}>
    <MeetingPane actions={transfer.actions} onSource={transfer.setSource} getEditorFiles={()=>meetingFilesRef.current?.() ?? []} active={stage===4} incoming={meeting} onBusy={setMeetingBusy}/>
  </div>
- {transfer.loading&&<Modal title="会議データを準備中" onClose={transfer.cancel} footer={<button className="button secondary" onClick={transfer.cancel}>中止</button>}><progress/></Modal>}
+ {transfer.loading&&<Modal title="会議データを準備中" onClose={transfer.cancel} footer={<button className="button secondary" onClick={transfer.cancel}>中止</button>}>
+   <p role="status">{transfer.label}</p>
+   <progress style={{width:'100%'}} aria-label={transfer.progress.stage}
+     value={transfer.progress.total?transfer.progress.received:undefined} max={transfer.progress.total}/>
+ </Modal>}
  {transfer.problem&&<Modal title="会議データを確認してください" onClose={transfer.clear} footer={<button className="button secondary" onClick={transfer.clear}>閉じる</button>}><p role="alert">{transfer.problem}</p></Modal>}
  <output className="workflow-status" aria-live="polite">{storage.problem||(storage.pending?"作業を保存中…":activity.busy?activity.label:message)}</output>{termsOpen&&<TerminologyDialog onClose={()=>setTermsOpen(false)}/ >}{resetOpen&&<Modal title="作業をリセット" onClose={()=>{if(!resetting)setResetOpen(false);}} footer={<><button className="button secondary" disabled={resetting} onClick={()=>setResetOpen(false)}>キャンセル</button><button className="button danger" disabled={resetBlocked} onClick={()=>void reset()}>{resetting?"リセット中…":"リセットする"}</button></>}><p>開いている字幕・動画と編集内容、自動復元データをリセットします。</p><p>元ファイル・サーバーの認識履歴・接続設定・導入済みモデルは残ります。</p>{resetError&&<p role="alert" className="field-error">リセットできませんでした。{resetError}</p>}</Modal>}</>;
 }

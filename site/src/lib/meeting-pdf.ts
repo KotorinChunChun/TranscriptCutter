@@ -129,7 +129,8 @@ export async function meetingPdf(view:ReportContent):Promise<Blob> {
   for(const [index,section] of view.sections.entries()) {
     const instruction=index===2&&view.instruction?wrap(view.instruction,right-left-10,10,false,muted):[];
     const entries=section.entries.map(entry=>({
-      time:entry.time,lines:[...wrap(entry.title,right-left-78,12,true),...wrap(entry.detail,right-left-14)]
+      lines:[...wrap(entry.title,right-left-14,12,true),
+        ...wrap(entry.time+'　'+entry.voices,right-left-14,10,false,'#255b86'),...wrap(entry.detail,right-left-14)]
     }));
     // Avoid an orphaned heading when the first item moves to the next page.
     const first=length(instruction)+(instruction.length?4:0)+(entries.length?length(entries[0].lines)+15:20);
@@ -145,7 +146,6 @@ export async function meetingPdf(view:ReportContent):Promise<Blob> {
       // Long notes flow across pages instead of leaving most of a page empty.
       await room(block<=(bottom-65)/2&&(item>0||keepTogether)?block:80);
       rect(left,y+4,3,12,index===1?'#c58731':teal);
-      draw(entry.time,right-53,y+12,10,false,'#255b86');
       await print(lines,left+10);
       rect(left,y+4,right-left,.6,'#d8e5e2');y+=13;
     }
