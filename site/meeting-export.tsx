@@ -16,7 +16,8 @@ const options=[
   ['レポートをHTMLで出力',FileCode2],
   ['レポートをPDFで出力',FileDown],
   ['文字起こしをMarkdownで出力',MessageSquareText],
-  ['文字起こしをVTTで出力',Subtitles]
+  ['文字起こしをVTTで出力',Subtitles],
+  ['会議のみの再開用JSON',FileDown]
 ] as const;
 
 export function ReportMenu({report,active,onError}:{report:Report;active:boolean;onError:(s:string)=>void}) {
@@ -50,6 +51,7 @@ export function ReportMenu({report,active,onError}:{report:Report;active:boolean
         setBusy(true);
         download(name+'.pdf',await meetingPdf(view),'application/pdf');
       }
+      if(i===5)download(base+'.meeting.json',JSON.stringify(report),'application/json');
       if(i===4)download(base+'-文字起こし.vtt',meetingVtt(report),'text/vtt;charset=utf-8');
       if(i===3)download(base+'-文字起こし.md',transcriptText(report),'text/markdown;charset=utf-8');
     } catch(e){onError(e instanceof Error?e.message:'出力できませんでした。');}
@@ -71,7 +73,7 @@ export function ReportMenu({report,active,onError}:{report:Report;active:boolean
     </button>
     {open&&<div role="menu" style={{right}} aria-label="レポート出力">
       {options.map(([label,Icon],i)=><div role="none" key={label}>
-        {i===3&&<hr role="separator"/>}
+        {(i===3||i===5)&&<hr role="separator"/>}
         <button role="menuitem" tabIndex={-1} onClick={()=>void run(i)}><Icon size={18}/>{label}</button>
       </div>)}
     </div>}

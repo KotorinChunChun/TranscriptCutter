@@ -78,6 +78,7 @@
   .meeting video { height: 32vh; }
   .meeting-tracks { flex:auto; max-height: 34vh; }
   .workflow .stage-toggle { overflow:auto; flex-shrink: 1; }
+  @media(min-width:480px) { .workflow .stage-toggle { flex-shrink:0; } }
   .meeting { padding: 6px; }
   .meeting-head { gap: 5px; }
 }
@@ -166,4 +167,30 @@
   .meeting-speaker>div { gap:4px; }
   .meeting .meeting-speaker-name { flex-basis:64px; padding-inline:2px; }
   .meeting-speaker b { min-width:52px; }
+}
+
+.meeting-shared { padding:8px 12px; font-size:16px; overflow-wrap:anywhere; }
+.meeting-shared summary { cursor:pointer; color:#165746; font-weight:bold; }
+.meeting-shared>div { max-height:28vh; overflow:auto; }
+.meeting-shared p { margin:4px 0; }
+.meeting-shared button { margin:6px 6px 4px 0; }
+
+.meeting-scan-short { display:none; }
+@media(max-width:1420px) {
+  .meeting-head .meeting-formats { display:none; }
+  .meeting-head { gap:6px; }
+  .meeting-head>button,.meeting-head .meeting-export>button { padding:5px 8px; }
+}
+@media(max-width:1160px) {
+  .meeting-head .meeting-project-label { display:none; }
+}
+@media(max-width:1000px) {
+  .meeting-head .meeting-scan-label { display:none; }
+  .meeting-head .meeting-scan-short { display:inline; }
+}
+@media(max-width:800px) {
+  .meeting-head>span { flex:1 1 calc(100% - 192px); }
+  .meeting-head h2 { max-width:180px; }
+  .meeting-head { gap:4px; }
+  .meeting-head>button,.meeting-head .meeting-export>button { padding:4px 6px; gap:4px; }
 }

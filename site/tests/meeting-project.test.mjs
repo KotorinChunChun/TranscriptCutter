@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {meetingFromVtt} from '../src/lib/meeting.ts';
+import {linkMeeting,matchesMovie,newEditing,readMeetingProject,syncVoices} from '../src/lib/meeting-project.ts';
+import {importProjectJson,exportProjectJson,addCut} from '../src/lib/editor.ts';
+import {createComparisonSession,exportComparisonJson,importComparisonJson} from '../src/lib/comparison.ts';
+
+const report=meetingFromVtt('収録.mp4','WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v 甲>冒頭</v>\n\n00:00:02.000 --> 00:00:05.000\n<v 乙>本文</v>\n');
+report.summary={notes:[{title:'要点',detail:'記録',source:1}],tasks:[],custom:[]};
+const media={name:'収録.mp4',size:42};
+const file=()=>({format:'tc-meeting-project-1',report,media,editing:newEditing(report)});
+test('meeting project preserves report, chapters, text corrections, cut times and comparison through speaker changes',()=>{
+  const p=file();
+  const {state,doc,sourceFile}=importProjectJson(p.editing.project);
+  const session=createComparisonSession([{id:'primary',name:'原文',fileName:sourceFile,cues:doc.cues,warnings:[]}]);
+  p.editing.comparison=exportComparisonJson(session);
+  state.chapters=[{name:'準備',start:0,end:2000,excluded:true},{name:'議題',start:2000,end:5000,excluded:false}];
+  const edited=addCut(state,{start:2400,end:2900,kind:'manual',precision:'manual',sourceCueIds:[]});
+  edited.cueRevisions=doc.cues.map(c=>c.speaker==='乙'?{...c,text:'修正後'}:c);
+  p.editing.project=exportProjectJson(doc,edited,{sourceFile,mediaDurationMs:5000});
+  const link=linkMeeting(report);
+  p.report=structuredClone(report);
+  p.report.rows[1].speaker='司会';
+  p.editing=syncVoices(p.editing,link,p.report);
+  const saved=readMeetingProject(JSON.parse(JSON.stringify(p)));
+  const loaded=importProjectJson(saved.editing.project);
+  assert.deepEqual(saved.report,p.report);
+  assert.deepEqual(loaded.state.chapters,state.chapters);
+  assert.equal(loaded.state.cuts[0].start,2400);
+  assert.equal(loaded.state.cuts[0].end,2900);
+  assert.equal(loaded.doc.cues[1].text,'修正後');
+  assert.equal(loaded.doc.cues[1].speaker,'司会');
+  assert.equal(importComparisonJson(saved.editing.comparison).sources[0].cues[1].speaker,'司会');
+  assert.equal(syncVoices(saved.editing,linkMeeting(p.report),p.report),saved.editing);
+});
+test('meeting project rejects broken editor, report, comparison and media before applying',()=>{
+  const p=file();
+  assert.throws(()=>readMeetingProject({...p,media:{name:'a',size:-1}}));
+  assert.throws(()=>readMeetingProject({...p,report:{}}));
+  assert.throws(()=>readMeetingProject({...p,editing:{project:'{}',comparison:null}}));
+  assert.throws(()=>readMeetingProject({...p,editing:{...p.editing,comparison:'{}'}}));
+  assert.throws(()=>syncVoices(p.editing,linkMeeting(report),{...report,title:'別の会議'}));
+  assert.equal(matchesMovie(media,{...media,size:44}),false);
+  assert.equal(matchesMovie(media,{...media,name:'別.mp4'}),false);
+  assert.equal(matchesMovie(media,null),false);
+  assert.equal(matchesMovie(media,{...media,size:null}),true);
+});

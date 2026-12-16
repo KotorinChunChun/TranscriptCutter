@@ -1,5 +1,5 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
-import {FolderOpen, Download, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {FolderOpen, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
 import {clock, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
 import {restoredWorkspace, useWorkspaceSave} from './workspace-storage';
 import {MeetingPicker} from './meeting-picker';
@@ -10,7 +10,10 @@ import {Pencil,Undo2,AudioLines,ScanLine,Headphones,VolumeX,Volume2} from 'lucid
 import {LightDialog} from './meeting-lights';
 import type {Scan} from './meeting-light-reader';
 import {useSpeakingNames,useSpeakerAudio} from './meeting-playback';
-import {ReportMenu,download} from './meeting-export';
+import {ReportMenu} from './meeting-export';
+import type {MeetingActions} from './meeting-transfer';
+import {readMeetingProject} from './src/lib/meeting-project';
+import {Scissors,Save} from 'lucide-react';
 import './meeting.css';
 
 export type MeetingSource = {report: Report; media: File | null; local?: boolean; originalKey?:string; linkedMedia?: string; verified?:boolean};
@@ -18,7 +21,8 @@ const tabs = ['会議のメモ','今後のタスク','カスタム要約','文�
 const icons = [FileText, ListChecks, Sparkles, MessageSquareText];
 const colors = ['#137864','#4269c4','#ae5b1f','#8e54ad','#ad3b63','#397d9a','#636b33'];
 
-export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
+export function MeetingPane({active, incoming, onBusy, getEditorFiles,actions,onSource}: {
+  actions:MeetingActions;onSource:(source:MeetingSource|null)=>void;
   getEditorFiles:()=>File[];
   active: boolean; incoming: MeetingSource | null; onBusy: (value:boolean) => void;
 }) {
@@ -32,6 +36,8 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
   const [busy,setBusy] = useState(false);
   const [choosing,setChoosing] = useState(false);
   const [revision,setRevision] = useState(0);
+  useLayoutEffect(()=>onSource(source),[source,onSource]);
+  const editorCaptions=useRef(new WeakSet<File>());
   const loadId = useRef(0);
   const [saved, setSaved] = useState(source);
   const [localEdits,setLocalEdits] = useState(() => restoredWorkspace<LocalReport>('meeting-local-summary')?.data ?? null);
@@ -74,10 +80,26 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
     return () => {loadId.current++;};
   }, []);
 
-  async function choose(caption:File|Report, video:File|string) {
+  async function project(file:File,video:File|string|undefined,id:number) {
+    if(!/\.json$/i.test(file.name))return false;
+    if(file.size>256*1024*1024)throw Error('会議プロジェクトは256 MB以下で開いてください。');
+    const input=JSON.parse(await file.text());
+    if(input?.format!=='tc-meeting-project-1')return false;
+    if(id!==loadId.current)return true;
+    const restored=await actions.restore(readMeetingProject(input),video);
+    if(restored&&id===loadId.current) {
+      if(location.hash==='#meeting')history.replaceState(null,'',location.pathname+location.search);
+      open(restored);
+    } else setChoosing(false);
+    return true;
+  }
+
+  async function choose(caption:File|Report, video?:File|string) {
     const id = ++loadId.current;
+    if(caption instanceof File&&await project(caption,video,id))return;
     const report = caption instanceof File ? await readMeetingFile(caption) : caption;
     if (id !== loadId.current) return;
+    if(!video)throw Error('対応する動画を選択してください。');
     if (video instanceof File) await checkMeetingVideo(video);
     if (id !== loadId.current) return;
     if (caption === source?.report && (video === source.media || typeof video === 'string')) {
@@ -85,6 +107,7 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
       return;
     }
     if (location.hash === '#meeting') history.replaceState(null, '', location.pathname + location.search);
+    if(caption instanceof File&&editorCaptions.current.has(caption))actions.bind(report);
     open(typeof video === 'string' ? {report, media:null, linkedMedia:video, verified:true} : {report,media:video});
   }
 
@@ -94,6 +117,7 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
     const input = files.find(f => /\.(json|vtt)$/i.test(f.name));
     const media = files.find(f => /^(audio|video)\//.test(f.type) || /\.(mp4|m4a|webm|wav|mp3)$/i.test(f.name));
     try {
+      if(input&&await project(input,media,id))return;
       const report = input ? await readMeetingFile(input) : source?.report;
       if (!report || (!input && !media)) throw Error('会議JSONまたはVTTと、再生する動画・音声をドロップしてください。');
       if (id === loadId.current) {
@@ -103,19 +127,23 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
     } catch(e) {if (id === loadId.current) setError(String(e));}
   }
 
-  const openButton = <button className="meeting-open" disabled={busy} aria-haspopup="dialog"
-    onClick={()=>setChoosing(true)}><FolderOpen size={18}/>VTT・MP4を選択</button>;
+  const openButton = <button className="meeting-open" aria-label="VTT・MP4・JSONを開く" title="VTT・MP4・JSONを開く" disabled={busy} aria-haspopup="dialog"
+    onClick={()=>setChoosing(true)}><FolderOpen size={18}/><span><span className="meeting-formats">VTT・MP4・JSONを</span>開く</span></button>;
   const currentVideo = source?.local ? source.report.title : source?.verified ? source.linkedMedia : source?.media;
   const previous = saved?.media;
   return <section className="meeting" onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault(); e.stopPropagation(); void drop(Array.from(e.dataTransfer.files));
   }}>
     {error && <p role="alert">{error}</p>}
-    {choosing && active && <MeetingPicker getEditorFiles={getEditorFiles} report={source?.report}
+    {choosing && active && <MeetingPicker getEditorFiles={()=>{
+      const files=getEditorFiles();
+      for(const file of files)if(/\.vtt$/i.test(file.name))editorCaptions.current.add(file);
+      return files;
+    }} report={source?.report}
       video={currentVideo && /\.mp4$/i.test(typeof currentVideo==='string'?currentVideo:currentVideo.name) ? currentVideo : undefined}
       previous={previous && /\.mp4$/i.test(previous.name) ? previous : undefined}
       onClose={()=>{loadId.current++;setChoosing(false);}} onOpen={choose}/>}
-    {source ? <Meeting key={revision} source={source} active={active && !choosing} openButton={openButton}
+    {source ? <Meeting actions={actions} key={revision} source={source} active={active && !choosing} openButton={openButton}
       onReport={report => {
         const updated = {...source,report};
         setSource(updated);
@@ -130,7 +158,8 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
   </section>;
 }
 
-function Meeting({source, active, onReport, onBusy, openButton}: {
+function Meeting({source, active, onReport, onBusy, openButton,actions}: {
+  actions:MeetingActions;
   openButton: React.ReactNode;
   source: MeetingSource; active:boolean; onReport:(report:Report)=>void; onBusy:(value:boolean)=>void;
 }) {
@@ -272,10 +301,11 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
       <h2 title={report.title}>{title}</h2>
       <span>{clock(duration)} · 話者別 {stats.speakers.length}行 · 字幕 {rows.length}件</span>
       {openButton}
-      {hasVideo&&<button disabled={!!progress} aria-haspopup="dialog"
-        onClick={()=>{player.current?.pause();setVisual(true);}}><ScanLine size={18}/>録画の発言者を優先</button>}
+      {hasVideo&&<button disabled={!!progress} aria-haspopup="dialog" aria-label="録画の発言者を優先" title="録画の発言者を優先"
+        onClick={()=>{player.current?.pause();setVisual(true);}}><ScanLine size={18}/><span className="meeting-scan-label">録画の発言者を優先</span><span className="meeting-scan-short">名札</span></button>}
+      <button disabled={!!progress} onClick={()=>{player.current?.pause();actions.edit();}}><Scissors size={17}/>カット編集へ</button>
       <ReportMenu active={active} report={duration===report.duration?report:{...report,duration}} onError={setError}/>
-      <button onClick={()=>download(title+'.meeting.json',JSON.stringify(report),'application/json')}><Download size={17}/>再開用JSON</button>
+      <button disabled={!!progress} aria-label="プロジェクトを保存" title="会議プロジェクトを保存（JSON）" onClick={()=>actions.save({...report,instruction})}><Save size={17}/><span><span className="meeting-project-label">プロジェクトを</span>保存</span></button>
     </header>
     <div className="meeting-layout">
       <div className="meeting-left">

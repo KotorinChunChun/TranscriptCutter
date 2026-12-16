@@ -1,7 +1,7 @@
 import {meetingFromVtt,readMeeting} from './meeting';
 
 export function meetingFiles(previous:File[], input:File[]) {
-  return [...new Set([...previous,...input.filter(f=>/\.(mp4|vtt)$/i.test(f.name))])];
+  return [...new Set([...previous,...input.filter(f=>/\.(mp4|vtt|json)$/i.test(f.name))])];
 }
 
 export async function readMeetingFile(file:File) {

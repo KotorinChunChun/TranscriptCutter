@@ -29,13 +29,19 @@ import {RecognitionHistory} from './recognition-history';
 import {deletableHistory,historyPageInfo} from './recognition-history-state';
 import {useMediaRangeSeek} from './use-media-range-seek';
 import {SaveMenu,useSaveOptions} from './save-menu';
-export type RecognitionProps={onMeeting?:(file:File,segments:readonly Segment[],duration:number)=>void;incomingMedia?:File|null;active:boolean;onTransfer:(value:{vtt:string;name:string;media:File;segments?:readonly Segment[]})=>void;onActivity?:(value:{busy:boolean;label:string})=>void;sourceControls?:ReactNode};
+export type RecognitionProps={shared?:{report:import('./src/lib/meeting').Report;load?:()=>void;download:()=>void}|null;onMeeting?:(file:File,segments:readonly Segment[],duration:number)=>void;incomingMedia?:File|null;active:boolean;onTransfer:(value:{vtt:string;name:string;media:File;segments?:readonly Segment[]})=>void;onActivity?:(value:{busy:boolean;label:string})=>void;sourceControls?:ReactNode};
 export function Recognition(props:RecognitionProps){
  const [source,setSource]=useState(()=>restoredWorkspace<{source:string}>('recognition-source')?.data.source==='browser'?'browser':'server'),[serverActivity,setServerActivity]=useState({busy:false,label:''}),[browserActivity,setBrowserActivity]=useState({busy:false,label:''}),[historyHost,setHistoryHost]=useState<HTMLDivElement|null>(null);
  const sourceSnapshot=useMemo(()=>({source}),[source]);useWorkspaceSave('recognition-source',sourceSnapshot);
  const busy=serverActivity.busy||browserActivity.busy;
  useEffect(()=>{props.onActivity?.(source==='server'?serverActivity:browserActivity);},[source,serverActivity,browserActivity,props.onActivity]);
- const sourceControls=(forServer:boolean)=><section className="setup-card execution-target-card"><div className="setup-static-heading"><span className="setup-number">1</span><strong>文字起こしの実行先</strong></div><div className="setup-content recognition-source"><label><select aria-label="文字起こしの実行先" disabled={busy} value={source} onChange={e=>setSource(e.target.value)}><option value="server">サーバー：TranscriptionServer（ブラウザーを閉じても実行されます）</option><option value="browser">このPC内で実行（閉じたら中断されます）</option></select></label>{forServer&&<div className="history-toolbar" ref={setHistoryHost}/>}</div></section>;
+ const shared=props.shared;
+ const sourceControls=(forServer:boolean)=><>{shared&&<details className="setup-card meeting-shared">
+  <summary>共有字幕　{shared.report.title}（{shared.report.rows.length}件）</summary>
+  {shared.load&&<button className="button secondary" disabled={busy} onClick={shared.load}>この動画を使用</button>}
+  <button className="button secondary" onClick={shared.download}>VTTを保存</button>
+  <div>{shared.report.rows.map((row,i)=><p key={i}><b>{row.speaker}</b>　{row.text}</p>)}</div>
+ </details>}<section className="setup-card execution-target-card"><div className="setup-static-heading"><span className="setup-number">1</span><strong>文字起こしの実行先</strong></div><div className="setup-content recognition-source"><label><select aria-label="文字起こしの実行先" disabled={busy} value={source} onChange={e=>setSource(e.target.value)}><option value="server">サーバー：TranscriptionServer（ブラウザーを閉じても実行されます）</option><option value="browser">このPC内で実行（閉じたら中断されます）</option></select></label>{forServer&&<div className="history-toolbar" ref={setHistoryHost}/>}</div></section></>;
  return <><div hidden={source!=='server'}><ServerRecognition {...props} active={props.active&&source==='server'} sourceControls={sourceControls(true)} historyHost={historyHost} onActivity={setServerActivity}/></div><div hidden={source!=='browser'}><BrowserRecognition {...props} sourceControls={sourceControls(false)} active={props.active&&source==='browser'} onActivity={setBrowserActivity}/></div></>;
 }
 function SetupCard({number,title,summary,active,disabled,onOpen,children,tone}:{number:SetupStep;title:string;summary:string;active:boolean;disabled:boolean;onOpen:()=>void;children:ReactNode;tone?:'warning'|'error'}){

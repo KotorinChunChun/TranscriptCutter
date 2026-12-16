@@ -96,7 +96,13 @@ export function saveWorkspace(key:string,data:unknown,file:File|null=null){
    };
   }
   pending++;notify();
-  tx.oncomplete=()=>{records.set(key,row);pending--;notify();};
+  tx.oncomplete=()=>{
+   const previous=records.get(key)?.assetId;
+   records.set(key,row);
+   if(file&&assetId)files.set(assetId,file);
+   if(previous&&previous!==assetId&&![...records.values()].some(record=>record.assetId===previous))files.delete(previous);
+   pending--;notify();
+  };
   tx.onabort=()=>{pending--;fail(tx.error??Error('ブラウザーの空き容量を確認してください。'));};
  }catch(error){fail(error);}
 }
