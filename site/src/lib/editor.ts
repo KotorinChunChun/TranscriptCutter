@@ -1,3 +1,4 @@
+import {readChapters,type Chapter} from './chapters';
 import {readGapSplits,type GapSplit} from './scene-boundaries';
 import {readReviewMarks,type ReviewMarks} from "./review-marks";
 import type { Cue } from "./vtt";
@@ -22,6 +23,7 @@ export interface CutRecord {
   text?: string; sourceCueIds: string[]; tokenIds?: string[]; lineIds?: string[]; spans?: TextSpan[];
 }
 export interface EditorState extends ReviewMarks {
+  chapters?:Chapter[];
   gapSplits?:GapSplit[];
   mutes?: MuteRange[];
   keepTail?: boolean;
@@ -186,7 +188,7 @@ export function getDeletedSpans(doc: EditorDocument, state: EditorState): TextSp
   const cached = cache.get(state);
   if (cached) return cached;
   const spans: TextSpan[] = [];
-  for (const cut of state.cuts) for (const span of cutTextSpans(doc, cut)) spans.push(span);
+  for (const cut of timelineCuts(doc,state)) for (const span of cutTextSpans(doc, cut)) spans.push(span);
   const result = mergeSpans(spans);
   cache.set(state, result);
   return result;
@@ -858,10 +860,23 @@ export function getTranscriptTailCut(doc: EditorDocument, mediaDurationMs?: numb
   return { id: "automatic-transcript-tail", start: doc.durationMs, end: mediaDurationMs, kind: "tail", precision: "cue", text: "VTTの終了時刻より後を自動カット", sourceCueIds: [] };
 }
 
+export function timelineCuts(doc:EditorDocument,state:EditorState):CutRecord[] {
+  if (!state.chapters?.some(c=>c.excluded)) return state.cuts;
+  const cuts=[...state.cuts];
+  for (const c of state.chapters) {
+    if (!c.excluded) continue;
+    const spans=textSpansForTime(doc,c.start,c.end);
+    cuts.push({id:'chapter-'+c.start,start:c.start,end:c.end,kind:'manual',precision:'manual',
+      text:c.name,spans,sourceCueIds:spans.map(s=>s.cueId)});
+  }
+  return cuts;
+}
+
 /** Effective media cuts include the automatic tail without mutating history. */
 export function getEffectiveCuts(doc: EditorDocument, state: EditorState, mediaDurationMs?: number): CutRecord[] {
   const tail = state.keepTail ? null : getTranscriptTailCut(doc, mediaDurationMs);
-  return tail ? [...state.cuts, tail] : state.cuts;
+  const cuts=timelineCuts(doc,state);
+  return tail ? [...cuts, tail] : cuts;
 }
 
 /** A point is shifted by the union of removed media before it, exactly once. */
@@ -884,7 +899,7 @@ function survivingIntervals(start: number, end: number, cuts: CutRange[]): { sta
 }
 
 export function buildEditedCues(doc: EditorDocument, state: EditorState, options: GroupOptions & { timeline?: "original" | "edited" } = {}): EditedCue[] {
-  const cuts = normalizeCuts(state.cuts, doc.durationMs), spansByCue = getDeletedSpansByCue(doc, state);
+  const cuts = normalizeCuts(timelineCuts(doc,state), doc.durationMs), spansByCue = getDeletedSpansByCue(doc, state);
   const groupOfCue = new Map(buildGroups(doc, state, options).flatMap(group => group.cueIds.map(id => [id, group.id] as const)));
   const pieces: (EditedCue & { groupId: string })[] = [];
   for (const cue of doc.cues) {
@@ -897,7 +912,7 @@ export function buildEditedCues(doc: EditorDocument, state: EditorState, options
     const voices = needsVoices ? getVoiceSpans(cue) : undefined;
     if (voices && !voiceRuns(cue, voices, keptParts).length) continue;
     const intervals = survivingIntervals(cue.start, cue.end, cuts);
-    if (!intervals.length) throw new Error(`字幕「${cue.text.slice(0, 24)}」の表示時間がすべてカットされています。本文は残しています。このカットを取り消すか、カット時刻を調整してください。字幕も削除する場合は文字を明示選択してください。`);
+    if (!intervals.length) throw new Error(`字幕「${cue.text.slice(0, 24)}」の表示時間がすべてカットされています。本文は残しています。このカットを取り消すか、字幕の全区間を覆わないようにカット時刻を調整してください。字幕も削除する場合は文字を明示選択してください。`);
     const texts = intervals.map(() => "");
     const textParts: TextSpan[][] = intervals.map(() => []);
     // Media-only cuts never delete dialogue. Each retained token fragment is
@@ -958,12 +973,13 @@ export function exportCutJson(doc: EditorDocument, state: EditorState, options: 
   const mediaDuration = knownMediaDuration(options), mediaDurationKnown = mediaDuration !== undefined;
   const durationMs = exportDuration(doc, options);
   const keepUntilMs = state.keepTail ? durationMs : Math.min(doc.durationMs, durationMs);
+  const edits = timelineCuts(doc,state);
   const effectiveCuts = getEffectiveCuts(doc, state, mediaDuration);
   const tail = state.keepTail ? null : getTranscriptTailCut(doc, mediaDuration);
   const cutRanges = normalizeCuts(effectiveCuts, durationMs);
-  return JSON.stringify({ schemaVersion: 1, kind: "vtt-dialogue-cut-list", timebase: "milliseconds", timeline: "original", sourceFile: options.sourceFile, durationMs, mediaDurationMs: mediaDuration ?? null, subtitleEndMs: doc.durationMs, truncateAfterMs: state.keepTail ? null : doc.durationMs, trailingMediaPolicy: state.keepTail ? "preserve" : "discard", coveredUntilMs: durationMs, keepRangesComplete: !state.keepTail || mediaDurationKnown, cutRangesComplete: mediaDurationKnown, totalCutDurationMsKnown: mediaDurationKnown, subtitleExtendsPastMediaEnd: mediaDurationKnown && doc.durationMs > durationMs, outOfBoundsEditIds: state.cuts.filter(c => c.end > durationMs).map(c => c.id),
+  return JSON.stringify({ schemaVersion: 1, kind: "vtt-dialogue-cut-list", timebase: "milliseconds", timeline: "original", sourceFile: options.sourceFile, durationMs, mediaDurationMs: mediaDuration ?? null, subtitleEndMs: doc.durationMs, truncateAfterMs: state.keepTail ? null : doc.durationMs, trailingMediaPolicy: state.keepTail ? "preserve" : "discard", coveredUntilMs: durationMs, keepRangesComplete: !state.keepTail || mediaDurationKnown, cutRangesComplete: mediaDurationKnown, totalCutDurationMsKnown: mediaDurationKnown, subtitleExtendsPastMediaEnd: mediaDurationKnown && doc.durationMs > durationMs, outOfBoundsEditIds: edits.filter(c => c.end > durationMs).map(c => c.id),
     timingNotes: ["すべての start/end は元メディアの先頭を 0 とするミリ秒です。", "単語・フィラー・複数行字幕内の行の時刻は、文字数による推定です。音声との強制アラインメントは行っていません。", "cue は元 VTT の字幕区間、audio は音声解析、gap は字幕のない区間を示します。字幕のない区間が無音とは限りません。", state.keepTail ? "末尾保持が選択されています。字幕の終了後も、明示的に削除した範囲以外の映像・音声を残します。" : "truncateAfterMs（入力VTTの最も遅い終了時刻）以降のメディアはカット済みとして切り捨てます。途中の字幕の空白や先頭部分には、この末尾ルールを適用しません。", "keepRanges は残す区間の完全な指定です。元メディアがこれより短い場合は実際の長さで切り詰め、映像・音声を付け足さないでください。", "cutRanges は重複を統合したカット区間です。editIds は edits（個々の編集）または automaticCuts（自動末尾カット）を参照します。自動カットは取り消し履歴には入りません。", state.keepTail ? "メディア全長が未確認の場合、末尾を含む残す範囲を確定できません。実メディアの全長に合わせて保持範囲を補ってください。" : "mediaDurationMs が null の場合も truncateAfterMs 以降を必ず切り捨ててください。末尾の実際の終了時刻が未確認のため、cutRangesComplete と totalCutDurationMsKnown は false となり、cutRanges と totalCutDurationMs は coveredUntilMs までの値です。実メディアの長さを確認後に末尾区間を補ってください。"],
-    totalCutDurationMs: cutRanges.reduce((sum, r) => sum + r.durationMs, 0), cutRanges, keepRanges: getKeepRanges(state.cuts, keepUntilMs), edits: state.cuts.map(cloneCut), automaticCuts: tail ? [cloneCut(tail)] : [], speakerAliases: { ...state.aliases }, speakerOverrides: { ...state.speakerOverrides }, forcedJoins: [...state.forcedJoins] }, null, 2);
+    totalCutDurationMs: cutRanges.reduce((sum, r) => sum + r.durationMs, 0), cutRanges, keepRanges: getKeepRanges(edits, keepUntilMs), edits: edits.map(cloneCut), automaticCuts: tail ? [cloneCut(tail)] : [], speakerAliases: { ...state.aliases }, speakerOverrides: { ...state.speakerOverrides }, forcedJoins: [...state.forcedJoins] }, null, 2);
 }
 
 function csvCell(value: unknown): string { return `"${String(value ?? "").replace(/"/g, '""')}"`; }
@@ -1006,7 +1022,11 @@ export function importProjectJson(raw: string): { doc: EditorDocument; state: Ed
   const doc = buildDocument(cues, { fillerTerms: strings(value.fillerTerms) ? value.fillerTerms : DEFAULT_FILLERS });
   const rawState = value.state;
   if (!Array.isArray(rawState.cuts) || rawState.cuts.length > 200000 || !strings(rawState.forcedJoins)) throw new Error("編集履歴の形式が正しくありません。");
-  let state:EditorState = {...createEditorState(),...readReviewMarks(rawState as ReviewMarks),gapSplits:readGapSplits(rawState.gapSplits)};
+  let state=createEditorState();
+  const marks=readReviewMarks(rawState as ReviewMarks);
+  if(rawState.bookmarks!==undefined) state.bookmarks=marks.bookmarks;
+  if(rawState.reviewed!==undefined) state.reviewed=marks.reviewed;
+  if(rawState.gapSplits!==undefined) state.gapSplits=readGapSplits(rawState.gapSplits);
   if(rawState.mutes!==undefined){if(!Array.isArray(rawState.mutes))throw Error('ミュート区間の形式が正しくありません。');state.mutes=normalizeMutes(rawState.mutes as MuteRange[]);}
   if(rawState.keepTail!==undefined){if(typeof rawState.keepTail!=="boolean")throw new Error("末尾設定が正しくありません。");state.keepTail=rawState.keepTail;}
   state.aliases = safeDictionary(rawState.aliases) as Record<string, string>;
@@ -1018,6 +1038,7 @@ export function importProjectJson(raw: string): { doc: EditorDocument; state: Ed
   const mediaDurationMs = value.mediaDurationMs as number | undefined;
   if (mediaDurationMs !== undefined && (!Number.isSafeInteger(mediaDurationMs) || mediaDurationMs < 0)) throw new Error("メディアの長さが正しくありません。");
   const limit = Math.max(doc.durationMs, mediaDurationMs ?? 0);
+  if(rawState.chapters!==undefined) state.chapters=readChapters(rawState.chapters,limit);
   if(state.mutes?.some(r=>r.end>limit))throw Error("ミュート区間が元メディアの範囲外です。");
   for (const rawCut of rawState.cuts) {
     if (!record(rawCut) || typeof rawCut.id !== "string" || !strings(rawCut.sourceCueIds) || rawCut.sourceCueIds.some(id => !doc.cueById.has(id)) || !kinds.has(rawCut.kind as CutKind) || !precisions.has(rawCut.precision as CutPrecision)) throw new Error("カット履歴の形式または字幕参照が正しくありません。");

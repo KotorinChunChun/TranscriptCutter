@@ -1,4 +1,4 @@
-import {buildDocument,buildEditedCues,createEditorState,textSpansForTime,type EditorDocument,type EditorState} from './editor';
+import {timelineCuts,buildDocument,buildEditedCues,createEditorState,textSpansForTime,type EditorDocument,type EditorState} from './editor';
 import {buildMediaCutPlan,buildRemovedMediaPlan,type MediaCutInput} from './media-plan';
 import {serializeVtt,type Cue} from './vtt';
 import type {ComparisonSession} from './comparison';
@@ -7,13 +7,14 @@ import type {ArchiveFile} from './save-archive';
 /** Reuse the editor's Unicode/voice timing map, but retain the removed text. */
 export function removedReviewCues(doc:EditorDocument,state:EditorState,durationMs:number,comparison?:ComparisonSession|null):Cue[]{
   const end=state.keepTail?undefined:doc.durationMs;
-  const normal=buildMediaCutPlan(state.cuts,durationMs,end),review=buildRemovedMediaPlan(state.cuts,durationMs,end);
+  const cuts=timelineCuts(doc,state);
+  const normal=buildMediaCutPlan(cuts,durationMs,end),review=buildRemovedMediaPlan(cuts,durationMs,end);
   if(!review.keep.length)return [];
   const covered:MediaCutInput[]=[],result:Cue[]=[];
   const collect=(source:EditorDocument,sourceState:EditorState)=>{
     const excluded=[...normal.keep,...covered];
     if(source.durationMs>durationMs)excluded.push({start:durationMs,end:source.durationMs});
-    const mask:EditorState={...sourceState,cuts:excluded.map((range,index)=>({id:`review-mask-${index}`,start:range.start,end:range.end,kind:'manual',precision:'manual',sourceCueIds:[],spans:textSpansForTime(source,range.start,range.end)}))};
+    const mask:EditorState={...sourceState,chapters:undefined,cuts:excluded.map((range,index)=>({id:`review-mask-${index}`,start:range.start,end:range.end,kind:'manual',precision:'manual',sourceCueIds:[],spans:textSpansForTime(source,range.start,range.end)}))};
     for(const cue of buildEditedCues(source,mask,{merge:false,timeline:'original'})){
       for(const range of review.keep){
         const start=Math.max(cue.start,range.start),end=Math.min(cue.end,range.end);
