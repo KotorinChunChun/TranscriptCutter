@@ -6,7 +6,9 @@ import {MeetingPicker} from './meeting-picker';
 import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
 import {SpeakerDialog} from './meeting-speakers';
 import {restoreLocal,type LocalReport} from './src/lib/meeting-speakers';
-import {Pencil,Undo2,AudioLines} from 'lucide-react';
+import {Pencil,Undo2,AudioLines,ScanLine} from 'lucide-react';
+import {LightDialog} from './meeting-lights';
+import type {Scan} from './meeting-light-reader';
 import {useSpeakingNames} from './meeting-playback';
 import {ReportMenu,download} from './meeting-export';
 import './meeting.css';
@@ -142,6 +144,9 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   const [tab,setTab] = useState(0);
   const [editing,setEditing]=useState<string|null>(null);
   const [rate,setRate]=useState(1);
+  const [visual,setVisual]=useState(false);
+  const [lastScan,setLastScan]=useState<Scan|null>(null);
+  const [hasVideo,setHasVideo]=useState(false);
   const [undo,setUndo]=useState<Report|null>(null);
   const [query,setQuery] = useState('');
   const [instruction,setInstruction] = useState(report.instruction);
@@ -256,6 +261,9 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   },[tab,time,filtered,rows]);
 
   return <>
+    {visual&&active&&<LightDialog report={report} file={media} cached={lastScan} remember={setLastScan} duration={player.current?.duration||duration}
+      position={player.current?.currentTime??time} close={()=>setVisual(false)}
+      apply={next=>{setUndo(report);onReport(next);setVisual(false);}} onBusy={onBusy}/>}
     {editing!==null&&active&&<SpeakerDialog report={report} initialName={editing} close={()=>setEditing(null)} save={next=>{
       setUndo(report);onReport(next);setEditing(null);
     }}/>}
@@ -263,6 +271,8 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
       <h2 title={report.title}>{title}</h2>
       <span>{clock(duration)} · 話者別 {stats.speakers.length}行 · 字幕 {rows.length}件</span>
       {openButton}
+      {hasVideo&&<button disabled={!!progress} aria-haspopup="dialog"
+        onClick={()=>{player.current?.pause();setVisual(true);}}><ScanLine size={18}/>録画の発言者を優先</button>}
       <ReportMenu active={active} report={duration===report.duration?report:{...report,duration}} onError={setError}/>
       <button onClick={()=>download(title+'.meeting.json',JSON.stringify(report),'application/json')}><Download size={17}/>再開用JSON</button>
     </header>
@@ -270,7 +280,11 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
       <div className="meeting-left">
         {url ? <video ref={player} src={url} controls playsInline preload="metadata"
           onError={()=>setError('このメディアを再生できません。動画または音声をドロップしてください。')}
-          onLoadedMetadata={e => {if (Number.isFinite(e.currentTarget.duration)) setDuration(Math.max(report.duration,e.currentTarget.duration));}}
+          onLoadedMetadata={e => {
+            const v=e.currentTarget;
+            setHasVideo(v.videoWidth>0&&Number.isFinite(v.duration)&&v.duration>0);
+            if (Number.isFinite(v.duration))setDuration(Math.max(report.duration,v.duration));
+          }}
           onRateChange={e=>setRate(e.currentTarget.playbackRate)}
           onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/> :
           <div className="meeting-media">動画または音声をドロップして再生</div>}

@@ -1,0 +1,33 @@
+.meeting-lights .modal.wide { width:min(850px,100%); }
+.meeting-lights .modal-body { display:grid; gap:10px; font-size:16px; padding:16px 20px; }
+.meeting-lights .modal-header,.meeting-lights .modal-footer { padding:12px 20px; }
+.meeting-lights .modal-footer { flex-wrap:wrap; }
+.meeting-lights p { margin:0; color:#465e57; }
+.meeting-lights input { min-width:0; border-radius:6px; border:1px solid #a1b9b0; padding:6px; }
+.meeting-lights progress { display:block; margin:8px 0; width:100%; accent-color:#086a54; }
+.ml-tint,.ml-time,.ml-summary { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.ml-summary { justify-content:space-between; color:#125744; }
+.ml-tint i { width:20px; height:16px; border-radius:4px; background:#6264a7; }
+.ml-tint button:last-child i { background:#27853a; }
+.ml-tint button[aria-pressed=true] { background:#dff3eb; border-color:#168765; }
+.ml-time input { margin-left:6px; width:134px; font-variant-numeric:tabular-nums; }
+.ml-list,.ml-changes { border:1px solid #ccddd5; border-radius:7px; max-height:32vh; overflow:auto; }
+.ml-label,.ml-changes>div {
+  display:grid; grid-template-columns:minmax(0,1fr) 140px minmax(0,1fr);
+  gap:10px; align-items:center; padding:7px 10px; font-variant-numeric:tabular-nums;
+}
+.ml-label+.ml-label,.ml-changes>div+div { border-top:1px solid #e2eae6; }
+.ml-image { display:flex; align-items:center; min-height:43px; background:#121616; padding:4px; border-radius:5px; }
+.ml-image img { max-width:100%; height:34px; object-fit:contain; }
+.ml-changes>div { grid-template-columns:auto minmax(0,1fr) minmax(0,1.25fr); overflow-wrap:anywhere; }
+.ml-bind { display:flex; gap:5px; }
+.ml-bind input { flex:1; }
+.ml-bind button { flex:none; }
+.ml-existing { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:5px; max-height:15vh; overflow:auto; }
+.ml-existing button { overflow-wrap:anywhere; }
+.meeting-lights summary { color:#086a54; font-weight:bold; cursor:pointer; padding-bottom:6px; }
+@media(max-width:680px) {
+  .ml-label,.ml-changes>div { grid-template-columns:1fr auto; }
+  .ml-bind,.ml-changes>div>span:last-child { grid-column:1/-1; }
+  .meeting-lights .modal-body { padding:12px; }
+}
