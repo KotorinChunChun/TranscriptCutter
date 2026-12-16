@@ -102,3 +102,18 @@
 .meeting-picker input { flex: none; accent-color: #086a54; width: 18px; height: 18px; }
 .meeting-picker label:has(:checked) { background: #dff3eb; color: #095849; }
 .meeting-picker label:hover { background: #e4f4ef; }
+
+.meeting-caption { flex-wrap:wrap; gap:6px; }
+.meeting-caption>strong { margin-right:auto; }
+.meeting-caption button { padding:3px 8px; }
+.meeting-names .modal-body { display:flex; flex-direction:column; gap:12px; font-size:16px; }
+.meeting-name-list { min-height:72px; max-height:44vh; overflow:auto; border:1px solid #cbdcd5; border-radius:8px; }
+.meeting-name-list label { display:flex; align-items:center; gap:10px; padding:10px; cursor:pointer; }
+.meeting-name-list label+label { border-top:1px solid #e3ece8; }
+.meeting-name-list label:has(:checked) { background:#e3f5ee; color:#135b48; }
+.meeting-name-list input { width:18px; height:18px; flex:none; accent-color:#086a54; }
+.meeting-name-list strong,.meeting-name-preview { overflow-wrap:anywhere; }
+.meeting-name-list span { margin-left:auto; color:#536e65; white-space:nowrap; }
+.meeting-new-name { display:grid; gap:6px; }
+.meeting-new-name input { min-width:0; border:1px solid #89ac9f; border-radius:6px; padding:8px; }
+.meeting-name-preview { background:#edf6f2; color:#154f42; border-radius:6px; padding:8px; }

@@ -4,9 +4,12 @@ import {clock, meetingText, readMeeting, speakerStats, type Report, type Summary
 import {restoredWorkspace, useWorkspaceSave} from './workspace-storage';
 import {MeetingPicker} from './meeting-picker';
 import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
+import {SpeakerDialog} from './meeting-speakers';
+import {restoreLocal,type LocalReport} from './src/lib/meeting-speakers';
+import {Pencil,Undo2} from 'lucide-react';
 import './meeting.css';
 
-export type MeetingSource = {report: Report; media: File | null; local?: boolean; linkedMedia?: string; verified?:boolean};
+export type MeetingSource = {report: Report; media: File | null; local?: boolean; originalKey?:string; linkedMedia?: string; verified?:boolean};
 const tabs = ['会議のメモ','今後のタスク','カスタム要約','文字起こし'];
 const icons = [FileText, ListChecks, Sparkles, MessageSquareText];
 const colors = ['#137864','#4269c4','#ae5b1f','#8e54ad','#ad3b63','#397d9a','#636b33'];
@@ -36,7 +39,7 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
   const [revision,setRevision] = useState(0);
   const loadId = useRef(0);
   const [saved, setSaved] = useState(source);
-  const [localEdits,setLocalEdits] = useState(() => restoredWorkspace<Report>('meeting-local-summary')?.data ?? null);
+  const [localEdits,setLocalEdits] = useState(() => restoredWorkspace<LocalReport>('meeting-local-summary')?.data ?? null);
   useWorkspaceSave('meeting-local-summary',localEdits);
   const snapshot = useMemo(()=>saved?.linkedMedia
     ? {...saved.report,linkedMedia:saved.linkedMedia} : saved?.report ?? null,[saved]);
@@ -70,10 +73,8 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
           setSource(old=>old ? {...old,verified:true} : null);
           return;
         }
-        const cached = restoredWorkspace<Report>('meeting-local-summary')?.data;
-        const sameMeeting = cached && cached.title === report.title && cached.duration === report.duration &&
-          JSON.stringify(cached.rows) === JSON.stringify(report.rows);
-        open({report: sameMeeting ? cached : report, media:null, local:true});
+        const cached = restoredWorkspace<LocalReport>('meeting-local-summary')?.data;
+        open({...restoreLocal(report,cached), media:null, local:true});
       }).catch(e => {if (loadId.current === id) setError(String(e));});
     return () => {loadId.current++;};
   }, []);
@@ -123,7 +124,7 @@ export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
       onReport={report => {
         const updated = {...source,report};
         setSource(updated);
-        if (updated.local) setLocalEdits(report);
+        if (updated.local) setLocalEdits({...report,originalKey:source.originalKey});
         else setSaved(updated);
       }}
       onBusy={v => {setBusy(v); onBusy(v);}}/> :
@@ -146,6 +147,8 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   const [duration,setDuration] = useState(report.duration);
   const [time,setTime] = useState(0);
   const [tab,setTab] = useState(0);
+  const [editing,setEditing]=useState(false);
+  const [undo,setUndo]=useState<Report|null>(null);
   const [query,setQuery] = useState('');
   const [instruction,setInstruction] = useState(report.instruction);
   const [progress,setProgress] = useState('');
@@ -211,6 +214,7 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
       if (job.status !== 'complete') throw Error(job.error || job.message);
       const updated = {...report, instruction:instruction.trim(), summary:job.result as Summary};
 
+      setUndo(null);
       onReport(updated);
       setTab(instruction.trim() ? 2 : 0);
     } catch(e) {
@@ -243,6 +247,9 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
   },[tab,time,filtered,rows]);
 
   return <>
+    {editing&&active&&<SpeakerDialog report={report} close={()=>setEditing(false)} save={next=>{
+      setUndo(report);onReport(next);setEditing(false);
+    }}/>}
     <header className="meeting-head">
       <h2 title={report.title}>{title}</h2>
       <span>{clock(duration)} · 話者別 {stats.speakers.length}行 · 字幕 {rows.length}件</span>
@@ -258,7 +265,10 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
           onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/> :
           <div className="meeting-media">動画または音声をドロップして再生</div>}
         <div className="meeting-tracks">
-          <div className="meeting-caption"><strong>話者別タイムライン</strong><span>{clock(time)} / {clock(duration)}</span></div>
+          <div className="meeting-caption"><strong>話者別タイムライン</strong>
+            <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>{player.current?.pause();setEditing(true);}}><Pencil size={16}/>話者名の変更・統合</button>
+            {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}><Undo2 size={16}/>変更を戻す</button>}
+            <span>{clock(time)} / {clock(duration)}</span></div>
           <input aria-label="再生位置" type="range" min={0} max={duration} step={0.1} value={time} onChange={e=>seek(Number(e.target.value))}/>
           {stats.speakers.map((s,i)=><div key={s.name} className="meeting-speaker">
             <div><i style={{background:colors[i%colors.length]}}/><strong>{s.name}</strong>

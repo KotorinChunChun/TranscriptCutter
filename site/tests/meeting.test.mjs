@@ -60,3 +60,30 @@ test('meeting picker accepts either order and multiple distinct pairs',async()=>
   await assert.rejects(readMeetingFile({size:32*1024*1024+1}),/32 MB/);
   assert.deepEqual(await readMeetingFile(new File([JSON.stringify(report)],'a.json')),report);
 });
+
+import {meetingSpeakers,renameMeetingSpeakers,restoreLocal} from '../src/lib/meeting-speakers.ts';
+
+test('bulk speaker edits cover compound rows, overlapping intervals, owner and references without changing source text',()=>{
+  const report=meetingFromSegments('fixture',[
+    {id:1,start:0,end:8,speaker:'話者1 / 話者2',text:'話者1の原文',speakerIntervals:[
+      {start:0,end:5,speaker:'話者1'},{start:3,end:8,speaker:'話者2'}]},
+    {id:2,start:8,end:10,speaker:'話者10',text:'非対象'}]);
+  report.summary={notes:[{title:'話者1',detail:'話者1が話者10に依頼',source:0}],tasks:[{title:'確認',owner:'話者2',due:'',source:1}],custom:[]};
+  const start=restoreLocal(report);
+  assert.deepEqual([...meetingSpeakers(report).keys()],['話者1','話者2','話者10']);
+  const next=renameMeetingSpeakers(report,new Set(['話者1','話者2']),'  司会  ');
+  assert.equal(next.rows[0].speaker,'司会');
+  assert.equal(next.rows[0].text,'話者1の原文');
+  assert.equal(next.summary.notes[0].detail,'司会が話者10に依頼');
+  assert.equal(next.summary.tasks[0].owner,'司会');
+  assert.equal(next.summary.tasks[0].source,1);
+  assert.deepEqual(speakerStats(next.rows).speakers.map(s=>[s.name,s.seconds,s.percent]),[['司会',8,80],['話者10',2,20]]);
+  assert.deepEqual(readMeeting(JSON.stringify(next)),next);
+  const cache={...next,originalKey:start.originalKey};
+  assert.deepEqual(restoreLocal(report,cache).report,next);
+  const other=structuredClone(report);other.rows[0].text='別の会議';
+  assert.deepEqual(restoreLocal(other,cache).report,other);
+  assert.equal(report.rows[0].speaker,'話者1 / 話者2');
+  for(const bad of ['','  ','A / B'])assert.throws(()=>renameMeetingSpeakers(report,new Set(['話者1']),bad));
+  assert.equal(renameMeetingSpeakers(report,new Set(['話者2']),'話者1').rows[0].speaker,'話者1');
+});
