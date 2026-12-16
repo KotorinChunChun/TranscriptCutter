@@ -144,3 +144,16 @@ test('timeline shows simultaneous speakers, exact boundaries, silence and merged
   const merged=renameMeetingSpeakers(report,new Set(['甲','乙']),'司会');
   assert.deepEqual(active(merged,2000),['司会']);
 });
+
+test('HTML opens with speaker times and numbers the following sections consecutively',()=>{
+  const report=meetingFromSegments('会議',[{start:0,end:7,speaker:'司会',text:'発言'}]);
+  const headings=()=>[...meetingHtml(reportContent(report)).matchAll(/<h2><b>(\d+)<\/b>([^<]+)<\/h2>/g)]
+    .map(m=>m[1]+' '+m[2]);
+  const expected=['01 話者別の発言時間','02 会議のメモ','03 今後のタスク'];
+  assert.deepEqual(headings(),expected);
+  report.summary={notes:[],tasks:[],custom:[{title:'確認',detail:'結果',source:0}]};
+  assert.deepEqual(headings(),[...expected,'04 カスタム要約']);
+  const html=meetingHtml(reportContent(report));
+  assert.match(html,/<\/header>\s*<section><h2><b>01<\/b>話者別の発言時間<\/h2>\s*<table>/);
+  assert.match(html,/<td>司会<\/td>.*<td>00:00:07<\/td><td>100.0%<\/td>/);
+});

@@ -33,12 +33,12 @@ footer{margin-top:12px}@media(max-width:600px){main{margin:0;padding:16px}td:nth
 @page{size:A4;margin:16mm}@media print{body{background:white}main{margin:0;padding:0;box-shadow:none}*{print-color-adjust:exact}}
 </style></head><body><main>
 <header><strong>会議レポート</strong><h1>${title}</h1><p>${escape(view.meta)}</p></header>
-${view.sections.map((s,i)=>`<section class="${i===1?'tasks':'notes'}"><h2><b>0${i+1}</b>${s.title}</h2>
-${i===2&&view.instruction?'<blockquote>'+escape(view.instruction)+'</blockquote>':''}
-${s.entries.map(e=>`<article><time>${e.time}</time><h3>${escape(e.title)}</h3><p>${escape(e.detail)}</p></article>`).join('')||'<p>'+s.empty+'</p>'}
-</section>`).join('')}
-<section><h2><b>0${view.sections.length+1}</b>話者別の発言時間</h2>
+<section><h2><b>01</b>話者別の発言時間</h2>
 <table><thead><tr><th>話者</th><th></th><th>発言時間</th><th>比率</th></tr></thead>
 <tbody>${view.speakers.map(s=>`<tr><td>${escape(s.name)}</td><td><span class="track"><i style="width:${s.percent}%"></i></span></td><td>${s.duration}</td><td>${s.percent}%</td></tr>`).join('')}</tbody></table>
-<footer>${escape(view.legend)}</footer></section></main></body></html>`;
+<footer>${escape(view.legend)}</footer></section>
+${view.sections.map((s,i)=>`<section class="${i===1?'tasks':'notes'}"><h2><b>0${i+2}</b>${s.title}</h2>
+${i===2&&view.instruction?'<blockquote>'+escape(view.instruction)+'</blockquote>':''}
+${s.entries.map(e=>`<article><time>${e.time}</time><h3>${escape(e.title)}</h3><p>${escape(e.detail)}</p></article>`).join('')||'<p>'+s.empty+'</p>'}
+</section>`).join('')}</main></body></html>`;
 }
