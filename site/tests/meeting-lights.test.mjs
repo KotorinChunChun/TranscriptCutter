@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
+import {meetingFromSegments,readMeeting,speakerStats,transcriptText,reportContent} from '../src/lib/meeting.ts';
+
+const scan=badgeDetector(320,180,'blue');
+function frame(tags) {
+  const pixels=new Uint8ClampedArray(320*180*4);
+  for(const [x,y,kind] of tags)for(let v=0;v<16;v++)for(let u=0;u<68;u++) {
+    const ink=v>3&&v<12&&u>3&&u<64&&(kind==='A'?u%10<3:kind==='B'?v%4<2:false);
+    pixels.set(ink?[245,245,245,255]:[90,94,167,255],((y+v)*320+x+u)*4);
+  }
+  return pixels;
+}
+
+test('highlight detection recognises moving labels, separates similar sizes and ignores a solid block',()=>{
+  const [first]=scan(frame([[12,16,'A']]));
+  const pair=scan(frame([[32,55,'A'],[194,129,'B']]));
+  assert.equal(pair.length,2);
+  assert.ok(sameBadge(first,pair[0]));
+  assert.ok(!sameBadge(first,pair[1]));
+  assert.equal(scan(frame([[45,90,'blank']])).length,0);
+  assert.equal(badgeDetector(320,180,'green')(frame([[15,15,'A']])).length,0);
+  assert.equal(scan(frame([])).length,0);
+});
+const report=meetingFromSegments('会議',[
+  {start:1,end:4,text:'本文A',speaker:'音声1'},
+  {start:4,end:8,text:'本文B',speaker:'音声2',speakerIntervals:[
+    {speaker:'音声2',start:4,end:6},{speaker:'音声3',start:6,end:8}]},
+  {start:10,end:11,text:'本文C',speaker:'音声3'}]);
+const names=new Map([[0,'会議室'],[1,'司会']]);
+test('visual assignment only changes confident speech, retaining source order and all fallback intervals',()=>{
+  const hits=[{start:1,end:3,id:0},{start:3,end:4,id:1},{start:4,end:6,id:1},{start:6,end:7,id:1},{start:7,end:8,id:0}];
+  const {next,changes}=assignLights(report,hits,names);
+  assert.deepEqual(changes.map(c=>c.index),[0,1]);
+  assert.deepEqual(next.rows.map(row=>row.speaker),['会議室','司会 / 音声3','音声3']);
+  assert.deepEqual(next.rows.map(r=>r.text),report.rows.map(r=>r.text));
+  assert.equal(report.rows[1].intervals[0].speaker,'音声2');
+  assert.deepEqual(speakerStats(next.rows).speakers.map(s=>s.seconds),[3,3,2]);
+  assert.match(transcriptText(next),/会議室/);
+  assert.equal(reportContent(next).speakers[0].name,'会議室');
+  assert.deepEqual(readMeeting(JSON.stringify(next)),next);
+  assert.equal(assignLights(report,hits,new Map()).changes.length,0);
+  assert.equal(assignLights(report,hits,names,{start:1.5,end:5.8}).changes.length,0);
+  assert.equal(assignLights(report,[],names).changes.length,0);
+});
+test('sampling respects the media boundary, skips gaps and avoids duplicate votes',()=>{
+  const rows=[...report.rows,{...report.rows.at(-1),start:10.1,end:11}];
+  const windows=sampleWindows(rows,2,10.25);
+  assert.equal(windows.length,13);
+  assert.deepEqual(windows[0],{start:2,end:2.5});
+  assert.deepEqual(windows.at(-1),{start:10,end:10.25});
+  assert.ok(windows.every((w,i)=>!i||windows[i-1].end<=w.start));
+  assert.throws(()=>sampleWindows([{start:0,end:1e7}],0,1e7));
+});
