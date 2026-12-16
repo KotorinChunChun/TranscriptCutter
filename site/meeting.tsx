@@ -1,27 +1,19 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {FolderOpen, Download, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
-import {clock, meetingText, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
+import {clock, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
 import {restoredWorkspace, useWorkspaceSave} from './workspace-storage';
 import {MeetingPicker} from './meeting-picker';
 import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
 import {SpeakerDialog} from './meeting-speakers';
 import {restoreLocal,type LocalReport} from './src/lib/meeting-speakers';
 import {Pencil,Undo2} from 'lucide-react';
+import {ReportMenu,download} from './meeting-export';
 import './meeting.css';
 
 export type MeetingSource = {report: Report; media: File | null; local?: boolean; originalKey?:string; linkedMedia?: string; verified?:boolean};
 const tabs = ['会議のメモ','今後のタスク','カスタム要約','文字起こし'];
 const icons = [FileText, ListChecks, Sparkles, MessageSquareText];
 const colors = ['#137864','#4269c4','#ae5b1f','#8e54ad','#ad3b63','#397d9a','#636b33'];
-
-function download(name: string, text: string, type: string) {
-  const href = URL.createObjectURL(new Blob([text],{type}));
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(href), 60000);
-}
 
 export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
   getEditorFiles:()=>File[];
@@ -254,7 +246,7 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
       <h2 title={report.title}>{title}</h2>
       <span>{clock(duration)} · 話者別 {stats.speakers.length}行 · 字幕 {rows.length}件</span>
       {openButton}
-      <button onClick={()=>download(title+'.md',meetingText(report),'text/markdown;charset=utf-8')}><Download size={17}/>レポート</button>
+      <ReportMenu active={active} report={duration===report.duration?report:{...report,duration}} onError={setError}/>
       <button onClick={()=>download(title+'.meeting.json',JSON.stringify(report),'application/json')}><Download size={17}/>再開用JSON</button>
     </header>
     <div className="meeting-layout">

@@ -117,3 +117,14 @@
 .meeting-new-name { display:grid; gap:6px; }
 .meeting-new-name input { min-width:0; border:1px solid #89ac9f; border-radius:6px; padding:8px; }
 .meeting-name-preview { background:#edf6f2; color:#154f42; border-radius:6px; padding:8px; }
+
+.meeting-export { position:relative; }
+.meeting-export [role=menu] {
+  position:absolute; z-index:12; right:0; top:calc(100% + 5px); width:max-content;
+  max-width:calc(100vw - 24px); padding:6px; background:white;
+  border:1px solid #cadcd5; border-radius:10px; box-shadow:0 12px 38px #14362a29;
+}
+.meeting-export button[role=menuitem] { width:100%; border:none; justify-content:flex-start; gap:10px; padding:10px; }
+.meeting-export hr { margin:5px 3px; border:0; border-top:1px solid #c3d5ce; }
+.meeting-export [role=menuitem]:focus { background:#e6f4ef; }
+.meeting-export [role=menu] { max-height:50vh; overflow:auto; }

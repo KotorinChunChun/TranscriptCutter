@@ -17,9 +17,9 @@ test('speech shares union overlaps per speaker, clip to cues and retain simultan
   assert.throws(() => readMeeting(JSON.stringify({...report,summary:{notes:[{source:2}],tasks:[],custom:[]}})));
 });
 
-test('VTT speaker and timestamp survive report export', () => {
+test('VTT speaker and timestamp survive transcript export', () => {
   const report = meetingFromVtt('test', 'WEBVTT\n\n00:00:02.000 --> 00:00:05.000\n<v A>hello</v>\n');
-  assert.match(meetingText(report), /00:00:02–00:00:05 A　hello/);
+  assert.match(transcriptText(report), /00:00:02–00:00:05 A　hello/);
 });
 
 test('meeting summaries retain task evidence and reject unknown sources',async () => {
@@ -86,4 +86,41 @@ test('bulk speaker edits cover compound rows, overlapping intervals, owner and r
   assert.equal(report.rows[0].speaker,'話者1 / 話者2');
   for(const bad of ['','  ','A / B'])assert.throws(()=>renameMeetingSpeakers(report,new Set(['話者1']),bad));
   assert.equal(renameMeetingSpeakers(report,new Set(['話者2']),'話者1').rows[0].speaker,'話者1');
+});
+
+import {reportContent,transcriptText} from '../src/lib/meeting.ts';
+import {meetingHtml} from '../src/lib/meeting-html.ts';
+
+test('reports exclude transcript and escape dynamic content even with markup in the title or notes',()=>{
+  const r=meetingFromSegments('<b>週次</b>.mp4',[{start:3,end:8,speaker:'話者甲',text:'本文のみの識別子'}],12);
+  r.instruction='確認事項を抽出';
+  r.summary={notes:[{source:0,title:'メモ',detail:'<script>test()</script>'}],
+    tasks:[{source:0,title:'検証',owner:'話者甲',due:'金曜'}],custom:[{source:0,title:'確認事項',detail:'会場の予約'}]};
+  const view=reportContent(r);
+  const html=meetingHtml(view);
+  assert.doesNotMatch(JSON.stringify(view),/本文のみの識別子|文字起こし/);
+  for(const out of [meetingText(r),html]){
+    assert.doesNotMatch(out,/本文のみの識別子|文字起こし/);
+    assert.doesNotMatch(out,/<script>|<b>週次<\/b>/);
+    for(const term of ['会場の予約','確認事項','金曜','話者甲','00:00:03','100.0'])assert.ok(out.includes(term));
+  }
+  assert.match(html,/&lt;script&gt;/);
+  assert.match(transcriptText(r),/本文のみの識別子/);
+  assert.doesNotMatch(transcriptText(r),/会場の予約|金曜/);
+  delete r.summary;
+  assert.match(meetingHtml(reportContent(r)),/要約は未作成/);
+});
+
+test('report text and transcript stay separate after speaker merge and after reopening JSON',()=>{
+  const report=meetingFromSegments('定例会.mp4',[
+    {start:0,end:5,text:'発言その一',speaker:'司会'},
+    {start:3,end:7,text:'発言その二',speaker:'進行役'}]);
+  const merged=renameMeetingSpeakers(report,new Set(['進行役']),'司会');
+  const saved=readMeeting(JSON.stringify(merged));
+  const transcript=transcriptText(saved);
+  assert.equal((transcript.match(/司会/g)??[]).length,2);
+  assert.match(transcript,/発言その一/);
+  assert.doesNotMatch(transcript,/進行役/);
+  assert.match(meetingText(saved),/司会 \| 00:00:07 \| 100.0%/);
+  assert.doesNotMatch(meetingHtml(reportContent(saved)),/発言その|進行役/);
 });

@@ -106,26 +106,50 @@ export function clock(seconds: number) {
     .map(x => String(x).padStart(2, '0')).join(':');
 }
 
-export function meetingText(report: Report) {
-  const {summary, rows} = report;
-  const lines = [`# ${report.title}`, '', '## 話者別の発言時間', ''];
-  const stats = speakerStats(rows);
-  for (const s of stats.speakers) lines.push(`- ${s.name}　${clock(s.seconds)}　${s.percent.toFixed(1)}%`);
-  lines.push('', '比率は延べ発言時間に対する割合です。同時発話は各話者に計上します。');
-  if (stats.estimated) lines.push(`${stats.estimated}件は字幕の表示時間から推定しました。`);
-  const at = (i: number) => clock(rows[i].start);
-  if (summary) {
-    lines.push('', '## 会議のメモ', '');
-    for (const n of summary.notes) lines.push(`- ${at(n.source)} **${n.title}**　${n.detail}`);
-    lines.push('', '## 今後のタスク', '');
-    if (!summary.tasks.length) lines.push('明示されたタスクはありません。');
-    for (const t of summary.tasks) lines.push(`- [ ] ${at(t.source)} ${t.title}（担当 ${t.owner || '未定'}、期限 ${t.due || '未定'}）`);
-    if (report.instruction) {
-      lines.push('', '## 指示に基づく要約', '', report.instruction, '');
-      for (const n of summary.custom) lines.push(`- ${at(n.source)} **${n.title}**　${n.detail}`);
-    }
+// Only the transcript export receives the body of each utterance.
+export function reportContent(report:Report) {
+  const {rows,summary}=report;
+  const stats=speakerStats(rows);
+  const note=(n:Note)=>({title:n.title,detail:n.detail,time:clock(rows[n.source].start)});
+  const sections=[
+    {title:'会議のメモ',entries:summary?.notes.map(note)??[],empty:summary?'メモはありません。':'要約は未作成です。'},
+    {title:'今後のタスク',entries:summary?.tasks.map(t=>({
+      title:t.title,detail:'担当　'+(t.owner||'未定')+'　　期限　'+(t.due||'未定'),time:clock(rows[t.source].start)
+    }))??[],empty:summary?'明示されたタスクはありません。':'タスクは未抽出です。'}
+  ];
+  if(summary&&(report.instruction||summary.custom.length)) {
+    sections.push({title:'カスタム要約',entries:summary.custom.map(note),empty:'該当する内容はありません。'});
   }
-  lines.push('', '## 文字起こし', '');
-  for (const row of rows) lines.push(`- ${clock(row.start)}–${clock(row.end)} ${row.speaker}　${row.text}`);
-  return lines.join('\n');
+  const speakers=stats.speakers.map(s=>({name:s.name,duration:clock(s.seconds),percent:s.percent.toFixed(1)}));
+  return {title:report.title.replace(/\.(mp4|m4a|wav|webm|mp3|vtt|mov|mkv|ogg)$/i,''),
+    meta:'収録時間　'+clock(report.duration)+'　　話者　'+speakers.length+'名　　延べ発言時間　'+clock(stats.total),
+    sections,speakers,instruction:report.instruction,
+    legend:'比率は延べ発言時間に対する割合です。同時発話は各話者に計上します。'+
+      (stats.estimated?stats.estimated+'件は字幕の表示時間から推定しました。':'')};
+}
+
+export type ReportContent=ReturnType<typeof reportContent>;
+
+function md(text:string) {
+  return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/([\\*_[\]~|])/g,'\\$1').replace(/\x60/g,'\\\x60').replace(/\r?\n/g,'  \n  ');
+}
+
+export function meetingText(report:Report) {
+  const view=reportContent(report);
+  const lines=['# '+md(view.title)+'　会議レポート','',view.meta];
+  view.sections.forEach((section,i)=>{
+    lines.push('','## '+section.title,'');
+    if(i===2&&view.instruction)lines.push('> '+md(view.instruction),'');
+    if(!section.entries.length)lines.push(section.empty);
+    for(const e of section.entries)lines.push((i===1?'- [ ] ':'- ')+e.time+' **'+md(e.title)+'**　'+md(e.detail),'');
+  });
+  lines.push('','## 話者別の発言時間','','| 話者 | 発言時間 | 比率 |','| --- | ---: | ---: |');
+  for(const s of view.speakers)lines.push('| '+md(s.name)+' | '+s.duration+' | '+s.percent+'% |');
+  return [...lines,'',view.legend,''].join('\n');
+}
+
+export function transcriptText(report:Report) {
+  return ['# '+md(report.title)+'　文字起こし','',...report.rows.map(row=>
+    '- '+clock(row.start)+'–'+clock(row.end)+' '+md(row.speaker)+'　'+md(row.text)),''].join('\n');
 }
