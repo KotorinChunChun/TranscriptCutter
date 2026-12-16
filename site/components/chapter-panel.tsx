@@ -1,4 +1,4 @@
-import {memo,useMemo,useState,useRef,useLayoutEffect,type RefObject} from 'react';
+import {Fragment,memo,useMemo,useState,useRef,useLayoutEffect,type RefObject} from 'react';
 import {ChevronDown,ChevronRight,MapPin,Scissors} from 'lucide-react';
 import {fitChapters,chapterBoundaries,joinChapter,setExcluded,type Chapter,type Interval} from '../src/lib/chapters';
 import {chapterExcerpt,type EditorDocument,type EditorState} from '../src/lib/editor';
@@ -26,7 +26,7 @@ function Name({row,save}:{row:Chapter;save:(name:string)=>void}) {
     }}/>;
 }
 
-type Actions={onSeek:(ms:number)=>void;split:(ms:number)=>void};
+type Actions={onSeek:(ms:number)=>void;split:(ms:number)=>void;toggleFold:(start:number)=>void};
 
 // The playhead changes frequently. Reuse the transcript until its chapter or fold state changes.
 const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions,boundaries}:{
@@ -35,8 +35,10 @@ const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions,boun
 }) {
   const expandable=cues.length>2;
   const preview=closed&&expandable?[cues[0],cues[cues.length-1]]:cues;
-  return preview.map((cue,j)=><div className="tc-cue" key={cue.id}>
-    {closed&&expandable&&j===1&&<span className="tc-gap">… 中略 {cues.length-2}件 …</span>}
+  return preview.map((cue,j)=><Fragment key={cue.id}>
+    {closed&&expandable&&j===1&&<button type="button" className="tc-gap" aria-expanded={false}
+      title={c.name+'を展開'} onClick={()=>actions.current.toggleFold(c.start)}>… 中略 {cues.length-2}件 …</button>}
+    <div className="tc-cue">
     <button className="tc-time" disabled={!hasMedia} onClick={()=>actions.current.onSeek(Math.max(c.start,cue.start))}>
       {formatTime(Math.max(c.start,cue.start),true)}
     </button>
@@ -52,7 +54,8 @@ const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions,boun
         {cues.length>1&&cue.end===c.end&&boundaries.action(cue.end)==='join'?'次と結合':'ここまで'}
       </button>
     </div>}
-  </div>);
+    </div>
+  </Fragment>);
 });
 
 export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,readTime,onChange,onExclude,onSeek,onDetail,onError,hasMedia}:Props) {
@@ -87,8 +90,13 @@ export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,re
     }
     setAnchor(i);setSelected(next);
   }
-  const actions=useRef({onSeek,split});
-  useLayoutEffect(()=>{actions.current={onSeek,split};});
+  function toggleFold(start:number) {
+    const next=new Set(folded);
+    if(!next.delete(start)) next.add(start);
+    setFolded(next);
+  }
+  const actions=useRef({onSeek,split,toggleFold});
+  useLayoutEffect(()=>{actions.current={onSeek,split,toggleFold};});
   const allClosed=rows.length>0&&rows.every(c=>folded.has(c.start));
   const splitHere=boundaries.action(time);
   return <>
@@ -113,7 +121,7 @@ export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,re
             <input type="checkbox" title="Shiftで連続選択" aria-label={c.name+'を選択'} checked={selected.has(c.start)}
               onChange={e=>select(i,(e.nativeEvent as MouseEvent).shiftKey)}/>
             <button aria-label={c.name+(closed?'を展開':'を折りたたむ')} aria-expanded={!closed}
-              onClick={()=>{const next=new Set(folded);if(closed)next.delete(c.start);else next.add(c.start);setFolded(next);}}>
+              onClick={()=>toggleFold(c.start)}>
               {closed?<ChevronRight size={18}/>:<ChevronDown size={18}/>}
             </button>
             <Name key={c.name} row={c} save={name=>onChange(rows.map(r=>r===c?{...r,name}:r))}/>

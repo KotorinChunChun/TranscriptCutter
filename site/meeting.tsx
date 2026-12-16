@@ -345,8 +345,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
           onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/> :
           <div className="meeting-media">動画または音声をドロップして再生</div>}
         {audio.error&&<span role="alert">{audio.error}</span>}
-        <div className="meeting-tracks">
-          <div className="meeting-caption"><strong>話者別タイムライン</strong>
+        <div className="meeting-caption"><strong>話者別タイムライン</strong>
             {url&&<select className="meeting-rate" aria-label="再生速度" value={rate} onChange={e=>changeRate(Number(e.target.value))}>
               {[1,2,3,4].map(speed=><option key={speed} value={speed}>{speed===1?'等倍速':speed+'倍速'}</option>)}
               {![1,2,3,4].includes(rate)&&<option value={rate}>{rate}倍速</option>}
@@ -356,7 +355,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
             <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>editSpeaker('')}><Pencil size={16}/>話者名の変更・統合</button>
             {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}><Undo2 size={16}/>変更を戻す</button>}
             {!url&&<span>{clock(time)} / {clock(duration)}</span>}</div>
-          <input aria-label="再生位置" type="range" min={0} max={duration} step={0.1} value={time} onChange={e=>seek(Number(e.target.value))}/>
+        <div className="meeting-tracks">
           {stats.speakers.map((s,i)=><div key={s.name} className="meeting-speaker">
             <div><i style={{background:colors[i%colors.length]}}/>
               <button className="meeting-speaker-name" disabled={!!progress} aria-haspopup="dialog"

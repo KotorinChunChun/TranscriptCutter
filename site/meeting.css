@@ -44,9 +44,8 @@
 .meeting video,.meeting-media { width: 100%; height: min(46vh,31vw); min-height: 130px; background: #14201f; object-fit: contain; }
 .meeting-media { display: grid; place-items: center; color: white; height: 120px; }
 .meeting-tracks,.meeting-list { min-height: 0; overflow: auto; padding: 12px 16px; flex: 1; }
-.meeting-caption { justify-content: space-between; }
+.meeting-caption { flex:none; justify-content:space-between; padding:5px 12px; border-bottom:1px solid #e1eae6; }
 .meeting-caption span,.meeting-speaker,.meeting-stamp { font-variant-numeric: tabular-nums; }
-.meeting-tracks input { padding: 0; width: 100%; margin: 3px 0; accent-color: var(--tc-green); cursor: pointer; }
 .meeting-speaker { margin: 0 0 4px; }
 .meeting-speaker strong { margin-right: auto; overflow-wrap: anywhere; }
 .meeting-speaker b { text-align: right; min-width: 64px; }

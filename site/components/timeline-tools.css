@@ -32,7 +32,9 @@
 .tc-chapter .tc-time { font-variant-numeric:tabular-nums; color:#085e78; background:transparent; border-color:transparent; }
 .tc-caption,.tc-voice { overflow-wrap:anywhere; }
 .tc-voice { color:#426353; font-weight:600; }
-.tc-gap { grid-column:1/-1; color:#537067; text-align:center; padding:4px; }
+.tc-gap { color:#537067; text-align:center; padding:4px; }
+.tc-chapter button.tc-gap { width:100%; color:#126851; border:0; border-top:1px solid #e1eae6; border-radius:0; background:transparent; }
+.tc-chapter button.tc-gap:is(:hover,:focus-visible) { background:#e8f6ef; text-decoration:underline; }
 .tc-confirm { display:grid; gap:8px; }
 .tc-remove { padding:5px 10px; border-radius:5px; font-variant-numeric:tabular-nums; }
 .tc-ruler { position:relative; height:18px; background:#218969; border-radius:4px; overflow:hidden; }
