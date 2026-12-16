@@ -3,7 +3,7 @@ import {BookOpen,Scissors} from 'lucide-react';
 import {Modal} from './editor-ui';
 import {ChapterPanel} from './chapter-panel';
 import {bulkEdit,cutImpact,type Target} from '../src/lib/bulk-edit';
-import {fitChapters,splitChapter,type Interval,type Chapter,type TrimAction} from '../src/lib/chapters';
+import {fitChapters,chapterBoundaries,type Interval,type Chapter,type TrimAction} from '../src/lib/chapters';
 import {textCutCandidate,type EditorDocument,type EditorState,type EditorGroup} from '../src/lib/editor';
 import {formatTime,parseTimestamp} from '../src/lib/vtt';
 import './timeline-tools.css';
@@ -73,9 +73,9 @@ export function useTimelineEdits(p:Config) {
       setPlan({title:'選択したチャプターを除外',ranges,next,...cutImpact(p.doc,p.state,next,p.duration,ranges)});
     } catch(e){p.error((e as Error).message);}
   }
-  function split(at:number) {
+  function split(at:number,boundaries:ReturnType<typeof chapterBoundaries>) {
     try {
-      change(splitChapter(fitChapters(p.state.chapters,p.duration),at));
+      change(boundaries.toggle(at));
       setCoarse(true);
     } catch(e){p.error((e as Error).message);}
   }
@@ -106,8 +106,10 @@ export function useTimelineEdits(p:Config) {
     items.push({label:'ここから再生',disabled:!p.hasMedia,run:()=>p.play(target.start)});
     options('発言',utterance);
     if (point) options('単語',point);
-    items.push({label:'ここからチャプター開始',disabled:!target.start||target.start>=p.duration,run:()=>split(target.start)},
-      {label:'ここまでをチャプターにする',disabled:target.end>=p.duration,run:()=>split(target.end)},
+    const boundaries=chapterBoundaries(fitChapters(p.state.chapters,p.duration,p.doc.cues),p.doc.cues);
+    const start=boundaries.action(target.start),end=boundaries.action(target.end);
+    items.push({label:start==='join'?'開始境界を結合':'ここからチャプター開始',disabled:!start,run:()=>split(target.start,boundaries)},
+      {label:end==='join'?'終了境界を結合':'ここまでをチャプターにする',disabled:!end,run:()=>split(target.end,boundaries)},
       {label:'ブックマークを追加',run:()=>p.bookmark(target)});
     return items;
   }

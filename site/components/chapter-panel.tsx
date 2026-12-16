@@ -1,6 +1,6 @@
 import {memo,useMemo,useState,useRef,useLayoutEffect,type RefObject} from 'react';
 import {ChevronDown,ChevronRight,MapPin,Scissors} from 'lucide-react';
-import {fitChapters,splitChapter,joinChapter,setExcluded,type Chapter,type Interval} from '../src/lib/chapters';
+import {fitChapters,chapterBoundaries,joinChapter,setExcluded,type Chapter,type Interval} from '../src/lib/chapters';
 import {chapterExcerpt,type EditorDocument,type EditorState} from '../src/lib/editor';
 import {formatTime} from '../src/lib/vtt';
 
@@ -29,7 +29,8 @@ function Name({row,save}:{row:Chapter;save:(name:string)=>void}) {
 type Actions={onSeek:(ms:number)=>void;split:(ms:number)=>void};
 
 // The playhead changes frequently. Reuse the transcript until its chapter or fold state changes.
-const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions}:{
+const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions,boundaries}:{
+  boundaries:ReturnType<typeof chapterBoundaries>;
   c:Chapter; cues:EditorDocument['cues']; closed:boolean; hasMedia:boolean; actions:RefObject<Actions>;
 }) {
   const expandable=cues.length>2;
@@ -42,25 +43,31 @@ const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions}:{
     <span className="tc-voice">{cue.speaker||'話者不明'}</span>
     <span className="tc-caption">{cue.start<c.start||cue.end>c.end?chapterExcerpt(cue,c):cue.text}</span>
     {!closed&&<div className="tc-splits">
-      <button disabled={cue.start<=c.start} onClick={()=>actions.current.split(cue.start)}>ここから</button>
-      <button disabled={cue.end>=c.end} onClick={()=>actions.current.split(cue.end)}>ここまで</button>
+      <button disabled={cues.length<2||cue.start<c.start||!boundaries.action(cue.start)}
+        onClick={()=>actions.current.split(cue.start)}>
+        {cues.length>1&&cue.start===c.start&&c.start>0?'前と結合':'ここから'}
+      </button>
+      <button disabled={cues.length<2||cue.end>c.end||!boundaries.action(cue.end)}
+        onClick={()=>actions.current.split(cue.end)}>
+        {cues.length>1&&cue.end===c.end&&boundaries.action(cue.end)==='join'?'次と結合':'ここまで'}
+      </button>
     </div>}
   </div>);
 });
 
 export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,readTime,onChange,onExclude,onSeek,onDetail,onError,hasMedia}:Props) {
-  const rows=useMemo(()=>fitChapters(state.chapters,duration),[state.chapters,duration]);
+  const rows=useMemo(()=>fitChapters(state.chapters,duration,doc.cues),[state.chapters,duration,doc.cues]);
   const [selected,setSelected]=useState(new Set<number>());
   const [folded,setFolded]=useState(new Set<number>());
   const [anchor,setAnchor]=useState<number|null>(null);
-  const blocks=useMemo(()=>rows.map(c=>doc.cues.filter(cue=>cue.start<c.end&&cue.end>c.start)),[doc,rows]);
+  const boundaries=useMemo(()=>chapterBoundaries(rows,doc.cues),[doc,rows]);
   const count=rows.filter(c=>selected.has(c.start)).length;
   function change(fn:()=>Chapter[]) {
     try {onChange(fn());setSelected(new Set());setAnchor(null);}
     catch(e){onError((e as Error).message);}
   }
   function split(at:number) {
-    change(()=>splitChapter(rows,at));
+    change(()=>boundaries.toggle(at));
   }
   function toggle(starts:Set<number>,exclude:boolean) {
     try {
@@ -83,11 +90,11 @@ export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,re
   const actions=useRef({onSeek,split});
   useLayoutEffect(()=>{actions.current={onSeek,split};});
   const allClosed=rows.length>0&&rows.every(c=>folded.has(c.start));
-  const splitHere=rows.some(c=>c.start<time&&c.end>time);
+  const splitHere=boundaries.action(time);
   return <>
     <div className="tc-tools chapter-actions">
       <button className="tc-accent" disabled={!hasMedia||!splitHere} onClick={()=>split(readTime())}>
-        <Scissors size={16}/>再生位置で分割
+        <Scissors size={16}/>{splitHere==='join'?'再生位置で結合':'再生位置で分割'}
       </button>
       <button onClick={()=>setFolded(new Set(allClosed?[]:rows.map(c=>c.start)))}>
         {allClosed?'すべて展開':'すべて折りたたむ'}
@@ -99,7 +106,7 @@ export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,re
     </div>
     <section className="workspace-scroll-panel chapter-list" aria-label="チャプター一覧">
       {rows.map((c,i)=>{
-        const cues=blocks[i],closed=folded.has(c.start);
+        const cues=boundaries.blocks[i].items,closed=folded.has(c.start);
         const current=time>=c.start&&time<c.end;
         return <article key={c.start} className={'tc-chapter'+(c.excluded?' excluded':'')+(current?' current':'')}>
           <header className="tc-tools">
@@ -117,10 +124,14 @@ export const ChapterPanel=memo(function ChapterPanel({state,doc,duration,time,re
             <button className="tc-chapter-toggle" aria-pressed={c.excluded} aria-label={c.name+(c.excluded?'を戻す':'を除外')}
               onClick={()=>toggle(new Set([c.start]),!c.excluded)}>{c.excluded?'除外中 · 戻す':'除外する'}</button>
             <button onClick={()=>onDetail(c.start)}>詳細へ</button>
-            {i>0&&<button onClick={()=>change(()=>joinChapter(rows,i))}>前と結合</button>}
+            {i>0&&<button disabled={!boundaries.canJoin(i)} title={boundaries.canJoin(i)?undefined:'残す・除外の状態を揃えてください'}
+              onClick={()=>change(()=>joinChapter(rows,i))}>前と結合</button>}
+            {cues.length===1&&i+1<rows.length&&<button disabled={!boundaries.canJoin(i+1)}
+              title={boundaries.canJoin(i+1)?undefined:'残す・除外の状態を揃えてください'}
+              onClick={()=>change(()=>joinChapter(rows,i+1))}>次と結合</button>}
           </header>
           {!cues.length&&<div className="tc-gap">字幕なし</div>}
-          <ChapterText c={c} cues={cues} closed={closed} hasMedia={hasMedia} actions={actions}/>
+          <ChapterText c={c} boundaries={boundaries} cues={cues} closed={closed} hasMedia={hasMedia} actions={actions}/>
         </article>;
       })}
     </section>

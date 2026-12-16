@@ -5,7 +5,7 @@ import {resetHistory,pushHistory,undoHistory,redoHistory} from '../src/lib/edito
 import {buildMediaCutPlan} from '../src/lib/media-plan.ts';
 import {removedReviewCues} from '../src/lib/removed-review.ts';
 import {bulkEdit} from '../src/lib/bulk-edit.ts';
-import {fitChapters,splitChapter,joinChapter,setExcluded,readChapters,trimRanges} from '../src/lib/chapters.ts';
+import {chapterBoundaries,fitChapters,splitChapter,joinChapter,setExcluded,readChapters,trimRanges} from '../src/lib/chapters.ts';
 
 const doc=buildDocument(['abc','def','ghi'].map((text,i)=>({id:String(i),start:i*4000+1000,end:i*4000+4000,text,speaker:null,sourceIds:[String(i)],sourceCount:1})));
 const state=createEditorState();
@@ -60,4 +60,31 @@ test('boundary operations protect the last kept chapter and avoid implicit cuts 
   assert.throws(()=>joinChapter(s,1));
   assert.equal(joinChapter(rows,1).length,2);
   assert.deepEqual(edited({...state,chapters:s}).map(c=>c.text),['def']);
+});
+
+test('chapter boundaries exclude leading and trailing gaps and toggle without duplicate default names',()=>{
+  const b=chapterBoundaries(initial,doc.cues);
+  for(const at of [0,500,1000,12000,13000,14000])assert.equal(b.action(at),null);
+  assert.throws(()=>b.toggle(500));
+  for(const at of [4000,4500,5000]) {
+    const pair=b.toggle(at),next=chapterBoundaries(pair,doc.cues);
+    assert.deepEqual(next.blocks.map(block=>block.items.length),[1,2]);
+    assert.equal(next.action(2000),null);
+    assert.equal(next.action(at),'join');
+    assert.deepEqual(next.toggle(at),initial);
+  }
+  assert.deepEqual(chapterBoundaries(rows,doc.cues).toggle(5000),splitChapter(initial,9000));
+});
+test('one-cue chapters can join at either edge but cannot be split or silently change exclusions',()=>{
+  const b=chapterBoundaries(rows,doc.cues);
+  for(const at of [500,1000,2000,4000,6500,10500])assert.equal(b.action(at),null);
+  assert.equal(b.action(5000),'join');
+  assert.equal(b.action(9000),'join');
+  const excluded=setExcluded(rows,new Set([5000]),true);
+  const guarded=chapterBoundaries(excluded,doc.cues);
+  assert.equal(guarded.action(5000),null);
+  assert.throws(()=>guarded.toggle(9000));
+  assert.equal(fitChapters(rows,16000,doc.cues).length,3);
+  assert.equal(fitChapters(rows,16000,doc.cues).at(-1).end,16000);
+  assert.equal(fitChapters(setExcluded(rows,new Set([9000]),true),16000,doc.cues).at(-1).end,14000);
 });
