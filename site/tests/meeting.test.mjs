@@ -44,3 +44,19 @@ test('meeting summaries retain task evidence and reject unknown sources',async (
   assert.equal((await make()).status,'error');
   provider.close();
 });
+
+test('meeting picker accepts either order and multiple distinct pairs',async()=>{
+  const {meetingFiles,readMeetingFile}=await import('../src/lib/meeting-files.ts');
+  const a=new File(['WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n<v 話者1>こんにちは</v>'],'a.VTT');
+  const b=new File(['bad'],'b.vtt');
+  const clip=new File(['video'],'a.MP4');
+  const extra=new File(['video'],'b.mp4');
+  const files=meetingFiles([clip],[a,b,extra,clip,new File([''],'other.txt')]);
+  assert.deepEqual(files.map(f=>f.name),['a.MP4','a.VTT','b.vtt','b.mp4']);
+  const report=await readMeetingFile(a);
+  assert.equal(report.rows[0].speaker,'話者1');
+  assert.equal(report.rows[0].end,3);
+  await assert.rejects(readMeetingFile(b),/WEBVTT/);
+  await assert.rejects(readMeetingFile({size:32*1024*1024+1}),/32 MB/);
+  assert.deepEqual(await readMeetingFile(new File([JSON.stringify(report)],'a.json')),report);
+});

@@ -81,3 +81,24 @@
   .meeting { padding: 6px; }
   .meeting-head { gap: 5px; }
 }
+
+.meeting button:disabled { cursor: default; opacity: .5; }
+.meeting .meeting-open { font-weight: 600; white-space: nowrap; background: #e4f4ef; border-color: #91bfb3; }
+.meeting .meeting-open:hover { background: #ceeae2; }
+.meeting-empty .meeting-open { margin-top: 12px; }
+.meeting-picker .modal-body { display: grid; gap: 14px; }
+.meeting-picker .meeting-files {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 18px 8px; border: 1px dashed #669d8d; border-radius: 8px;
+  background: #eff8f5; color: #165746; text-align: center;
+}
+.meeting-picker fieldset { min-width: 0; padding: 4px 8px 8px; border-radius: 8px; border: 1px solid #cdded7; }
+.meeting-picker legend { font-weight: bold; padding: 0 5px; }
+.meeting-picker fieldset p { margin: 4px 8px; color: #51685e; }
+.meeting-picker label {
+  display: flex; gap: 8px; align-items: center; padding: 8px; cursor: pointer;
+  overflow-wrap: anywhere; border-radius: 6px;
+}
+.meeting-picker input { flex: none; accent-color: #086a54; width: 18px; height: 18px; }
+.meeting-picker label:has(:checked) { background: #dff3eb; color: #095849; }
+.meeting-picker label:hover { background: #e4f4ef; }

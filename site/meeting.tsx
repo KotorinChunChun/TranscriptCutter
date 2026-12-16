@@ -1,10 +1,12 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Download, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
-import {clock, meetingFromVtt, meetingText, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
+import {FolderOpen, Download, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
+import {clock, meetingText, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
 import {restoredWorkspace, useWorkspaceSave} from './workspace-storage';
+import {MeetingPicker} from './meeting-picker';
+import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
 import './meeting.css';
 
-export type MeetingSource = {report: Report; media: File | null; local?: boolean};
+export type MeetingSource = {report: Report; media: File | null; local?: boolean; linkedMedia?: string; verified?:boolean};
 const tabs = ['会議のメモ','今後のタスク','カスタム要約','文字起こし'];
 const icons = [FileText, ListChecks, Sparkles, MessageSquareText];
 const colors = ['#137864','#4269c4','#ae5b1f','#8e54ad','#ad3b63','#397d9a','#636b33'];
@@ -18,24 +20,31 @@ function download(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(href), 60000);
 }
 
-export function MeetingPane({active, incoming, onBusy}: {
+export function MeetingPane({active, incoming, onBusy, getEditorFiles}: {
+  getEditorFiles:()=>File[];
   active: boolean; incoming: MeetingSource | null; onBusy: (value:boolean) => void;
 }) {
   const [source, setSource] = useState<MeetingSource | null>(() => {
-    const saved = restoredWorkspace<Report | null>('meeting');
-    return saved?.data ? {report:saved.data, media:saved.file} : null;
+    const saved = restoredWorkspace<Report & {linkedMedia?:string}>('meeting');
+    if (!saved?.data) return null;
+    const {linkedMedia, ...report} = saved.data;
+    return {report,media:saved.file,linkedMedia};
   });
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
+  const [choosing,setChoosing] = useState(false);
   const [revision,setRevision] = useState(0);
   const loadId = useRef(0);
   const [saved, setSaved] = useState(source);
   const [localEdits,setLocalEdits] = useState(() => restoredWorkspace<Report>('meeting-local-summary')?.data ?? null);
   useWorkspaceSave('meeting-local-summary',localEdits);
-  useWorkspaceSave('meeting', saved?.report ?? null, saved?.media ?? null);
+  const snapshot = useMemo(()=>saved?.linkedMedia
+    ? {...saved.report,linkedMedia:saved.linkedMedia} : saved?.report ?? null,[saved]);
+  useWorkspaceSave('meeting', snapshot, saved?.media ?? null);
 
   function open(next: MeetingSource) {
     setError('');
+    setChoosing(false);
     setSource(next);
     if (!next.local) setSaved(next);
     setRevision(n => n+1);
@@ -48,13 +57,19 @@ export function MeetingPane({active, incoming, onBusy}: {
     }
   }, [incoming]);
   useEffect(() => {
-    if (location.hash !== '#meeting') return;
+    const startup = location.hash === '#meeting';
+    if (!startup && !source?.linkedMedia) return;
     const id = ++loadId.current;
     void fetch('/meeting/report', {headers:{'X-TC-Meeting':'1'}})
       .then(async response => {
         if (!response.ok) throw Error('起動時に指定した会議レポートを開けません。');
         const report = readMeeting(await response.text());
         if (loadId.current !== id) return;
+        if (!startup) {
+          if (report.title !== source?.linkedMedia) throw Error('対応する動画を選択してください。');
+          setSource(old=>old ? {...old,verified:true} : null);
+          return;
+        }
         const cached = restoredWorkspace<Report>('meeting-local-summary')?.data;
         const sameMeeting = cached && cached.title === report.title && cached.duration === report.duration &&
           JSON.stringify(cached.rows) === JSON.stringify(report.rows);
@@ -63,18 +78,27 @@ export function MeetingPane({active, incoming, onBusy}: {
     return () => {loadId.current++;};
   }, []);
 
+  async function choose(caption:File|Report, video:File|string) {
+    const id = ++loadId.current;
+    const report = caption instanceof File ? await readMeetingFile(caption) : caption;
+    if (id !== loadId.current) return;
+    if (video instanceof File) await checkMeetingVideo(video);
+    if (id !== loadId.current) return;
+    if (caption === source?.report && (video === source.media || typeof video === 'string')) {
+      setChoosing(false);
+      return;
+    }
+    if (location.hash === '#meeting') history.replaceState(null, '', location.pathname + location.search);
+    open(typeof video === 'string' ? {report, media:null, linkedMedia:video, verified:true} : {report,media:video});
+  }
+
   async function drop(files: File[]) {
-    if (busy) return;
+    if (busy || choosing) return;
     const id = ++loadId.current;
     const input = files.find(f => /\.(json|vtt)$/i.test(f.name));
     const media = files.find(f => /^(audio|video)\//.test(f.type) || /\.(mp4|m4a|webm|wav|mp3)$/i.test(f.name));
     try {
-      if (input && input.size > 32*1024*1024) throw Error('字幕・会議データは32 MB以下で開いてください。');
-      let report = source?.report;
-      if (input) {
-        const text = await input.text();
-        report = /\.vtt$/i.test(input.name) ? meetingFromVtt(input.name,text) : readMeeting(text);
-      }
+      const report = input ? await readMeetingFile(input) : source?.report;
       if (!report || (!input && !media)) throw Error('会議JSONまたはVTTと、再生する動画・音声をドロップしてください。');
       if (id === loadId.current) {
         if (location.hash === '#meeting') history.replaceState(null, '', location.pathname + location.search);
@@ -83,11 +107,19 @@ export function MeetingPane({active, incoming, onBusy}: {
     } catch(e) {if (id === loadId.current) setError(String(e));}
   }
 
+  const openButton = <button className="meeting-open" disabled={busy} aria-haspopup="dialog"
+    onClick={()=>setChoosing(true)}><FolderOpen size={18}/>VTT・MP4を選択</button>;
+  const currentVideo = source?.local ? source.report.title : source?.verified ? source.linkedMedia : source?.media;
+  const previous = saved?.media;
   return <section className="meeting" onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault(); e.stopPropagation(); void drop(Array.from(e.dataTransfer.files));
   }}>
     {error && <p role="alert">{error}</p>}
-    {source ? <Meeting key={revision} source={source} active={active}
+    {choosing && active && <MeetingPicker getEditorFiles={getEditorFiles} report={source?.report}
+      video={currentVideo && /\.mp4$/i.test(typeof currentVideo==='string'?currentVideo:currentVideo.name) ? currentVideo : undefined}
+      previous={previous && /\.mp4$/i.test(previous.name) ? previous : undefined}
+      onClose={()=>{loadId.current++;setChoosing(false);}} onOpen={choose}/>}
+    {source ? <Meeting key={revision} source={source} active={active && !choosing} openButton={openButton}
       onReport={report => {
         const updated = {...source,report};
         setSource(updated);
@@ -96,16 +128,18 @@ export function MeetingPane({active, incoming, onBusy}: {
       }}
       onBusy={v => {setBusy(v); onBusy(v);}}/> :
       <div className="meeting-empty"><MessageSquareText size={40}/><h2>会議レポート</h2>
-        <p>文字起こし完了後に「会議レポート」を選ぶか、VTT・会議JSONをここにドロップしてください。</p>
-        <p>動画・音声も一緒に開くと、発言時刻から再生できます。</p>
+        {openButton}
+        <p>VTT・会議JSON・動画・音声のドロップにも対応</p>
       </div>}
   </section>;
 }
 
-function Meeting({source, active, onReport, onBusy}: {
+function Meeting({source, active, onReport, onBusy, openButton}: {
+  openButton: React.ReactNode;
   source: MeetingSource; active:boolean; onReport:(report:Report)=>void; onBusy:(value:boolean)=>void;
 }) {
-  const {report,media,local} = source;
+  const {report,media} = source;
+  const local = source.local || source.verified;
   const {rows,summary} = report;
   const player = useRef<HTMLVideoElement>(null);
   const [url,setUrl] = useState('');
@@ -212,6 +246,7 @@ function Meeting({source, active, onReport, onBusy}: {
     <header className="meeting-head">
       <h2 title={report.title}>{title}</h2>
       <span>{clock(duration)} · 話者別 {stats.speakers.length}行 · 字幕 {rows.length}件</span>
+      {openButton}
       <button onClick={()=>download(title+'.md',meetingText(report),'text/markdown;charset=utf-8')}><Download size={17}/>レポート</button>
       <button onClick={()=>download(title+'.meeting.json',JSON.stringify(report),'application/json')}><Download size={17}/>再開用JSON</button>
     </header>

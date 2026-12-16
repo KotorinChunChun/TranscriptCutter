@@ -77,7 +77,7 @@ function restoreEditor(workspaceKey:string){
  try{return {...saved,data:{...saved.data,parsed:importProjectJson(saved.data.project),session:saved.data.comparison?importComparisonJson(saved.data.comparison):null}};}
  catch(error){workspaceRestoreError(error);return null;}
 }
-export default function Home({active=true,view:requestedView,onViewChange,onWorkspaceBusyChange,workspaceKey="editor",initialMedia,initialVtt,initialBookmarks,onRetranscribe,recognitionBusy=false}:{workspaceKey?:string;initialMedia?:File|null;initialVtt?:string;initialBookmarks?:Bookmark[];onRetranscribe?:(file:File,vtt:string,bookmarks:Bookmark[])=>void;recognitionBusy?:boolean;active?:boolean;view?:WorkspaceView;onViewChange?:(view:WorkspaceView)=>void;onWorkspaceBusyChange?:(busy:boolean)=>void}){
+export default function Home({active=true,view:requestedView,onViewChange,onWorkspaceBusyChange,workspaceKey="editor",initialMedia,initialVtt,initialBookmarks,onRetranscribe,meetingFilesRef,recognitionBusy=false}:{meetingFilesRef?:React.RefObject<(()=>File[])|null>;workspaceKey?:string;initialMedia?:File|null;initialVtt?:string;initialBookmarks?:Bookmark[];onRetranscribe?:(file:File,vtt:string,bookmarks:Bookmark[])=>void;recognitionBusy?:boolean;active?:boolean;view?:WorkspaceView;onViewChange?:(view:WorkspaceView)=>void;onWorkspaceBusyChange?:(busy:boolean)=>void}){
  const [checkpointBusy,setCheckpointBusy]=useState(false),[pointRevision,setPointRevision]=useState(0);const checkpointLock=useRef(false);
  const [restored]=useState(()=>restoreEditor(workspaceKey));
  const [baseDoc,setDoc]=useState<EditorDocument>(()=>restored?.data.parsed.doc??(initialVtt?buildDocument(parseVtt(initialVtt).cues):EMPTY_DOC));
@@ -112,6 +112,21 @@ export default function Home({active=true,view:requestedView,onViewChange,onWork
  const [mediaFile,setMediaFile]=useState<File|null>(restored?.file??initialMedia??null);const [mediaUrl,setMediaUrl]=useState(()=>restored?.file||initialMedia?URL.createObjectURL((restored?.file??initialMedia)!):"");const [mediaDuration,setMediaDuration]=useState<number|undefined>(restored?.data.parsed.mediaDurationMs);
  const snapshot=useMemo(()=>({project:exportProjectJson(baseDoc,history.present,{sourceFile:fileName,...(mediaDuration!==undefined?{mediaDurationMs:mediaDuration}:{})}),comparison:comparison?exportComparisonJson({...comparison,reviewMarks:{bookmarks:state.bookmarks,reviewed:state.reviewed}}):null,isSample,warnings,merging,maxGap,showTimes,largeText,showDeleted,compactSpeakers} satisfies EditorSnapshot),[baseDoc,history.present,fileName,mediaDuration,comparison,isSample,warnings,merging,maxGap,showTimes,largeText,showDeleted,compactSpeakers]);
  useWorkspaceSave(workspaceKey,snapshot,mediaFile);
+ useEffect(()=>{
+  if (!meetingFilesRef) return;
+  meetingFilesRef.current=()=>{
+   const files=mediaFile && /\.mp4$/i.test(mediaFile.name)?[mediaFile]:[];
+   if (hasTranscript && !isSample) {
+    const cues=buildEditedCues(doc,state,{merge:false,maxGapMs:null,timeline:'original'});
+    if (cues.length) {
+     const name=(fileName||'編集字幕').replace(/\.(vtt|json)$/i,'')+'.vtt';
+     files.push(new File([serializeVtt(cues,{speakerFormat:'voice'})],name,{type:'text/vtt'}));
+    }
+   }
+   return files;
+  };
+  return ()=>{meetingFilesRef.current=null;};
+ },[meetingFilesRef,mediaFile,hasTranscript,isSample,doc,state,fileName]);
  const [removedReview,setRemovedReview]=useState(false);
  const [bundleExport,setBundleExport]=useState(false),[archiveBusy,setArchiveBusy]=useState(false);
  const persistPoint=async(name:string)=>{
