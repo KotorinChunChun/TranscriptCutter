@@ -43,6 +43,10 @@ function Workbench({onReset}:{onReset:()=>void}){
  const resetBlocked=activity.busy||workspaceBusy||meetingBusy||resetting;
  const reset=async()=>{if(resetBlocked)return;setResetting(true);setResetError('');try{await resetWorkspaceStorage();onReset();}catch(error){setResetError(String(error));setResetting(false);}};
  useLayoutEffect(()=>saveNavigation(stage,workspaceView),[stage,workspaceView]);
+ useEffect(() => {
+  const name = ['文字起こし', '字幕比較', 'カット編集', '会議レポート'][stage - 1];
+  if (name) document.title = document.title.replace(/^.*? - TranscriptCutter - /, name + ' - TranscriptCutter - ');
+ }, [stage]);
  useEffect(installWorkspaceReloadGuard,[]);
  const changeWorkspaceView=useCallback((view:WorkspaceView)=>{setWorkspaceView(view);setStage(view==='compare'?2:3);},[]);
  useEffect(()=>{const listener=(e:Event)=>{const d=(e as CustomEvent).detail;setMessage(d.ok?'VTTを引き継ぎました。':d.error);};window.addEventListener('tc-transfer-result',listener);return()=>window.removeEventListener('tc-transfer-result',listener);},[]);
