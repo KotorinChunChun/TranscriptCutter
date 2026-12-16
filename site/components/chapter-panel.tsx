@@ -39,21 +39,21 @@ const ChapterText=memo(function ChapterText({c,cues,closed,hasMedia,actions,boun
     {closed&&expandable&&j===1&&<button type="button" className="tc-gap" aria-expanded={false}
       title={c.name+'を展開'} onClick={()=>actions.current.toggleFold(c.start)}>… 中略 {cues.length-2}件 …</button>}
     <div className="tc-cue">
-    <button className="tc-time" disabled={!hasMedia} onClick={()=>actions.current.onSeek(Math.max(c.start,cue.start))}>
-      {formatTime(Math.max(c.start,cue.start),true)}
-    </button>
-    <span className="tc-voice">{cue.speaker||'話者不明'}</span>
-    <span className="tc-caption">{cue.start<c.start||cue.end>c.end?chapterExcerpt(cue,c):cue.text}</span>
-    {!closed&&<div className="tc-splits">
-      <button disabled={cues.length<2||cue.start<c.start||!boundaries.action(cue.start)}
-        onClick={()=>actions.current.split(cue.start)}>
-        {cues.length>1&&cue.start===c.start&&c.start>0?'前と結合':'ここから'}
+      <button className="tc-time" disabled={!hasMedia} onClick={()=>actions.current.onSeek(Math.max(c.start,cue.start))}>
+        {formatTime(Math.max(c.start,cue.start),true)}
       </button>
-      <button disabled={cues.length<2||cue.end>c.end||!boundaries.action(cue.end)}
-        onClick={()=>actions.current.split(cue.end)}>
-        {cues.length>1&&cue.end===c.end&&boundaries.action(cue.end)==='join'?'次と結合':'ここまで'}
-      </button>
-    </div>}
+      <span className="tc-voice">{cue.speaker||'話者不明'}</span>
+      <span className="tc-caption">{cue.start<c.start||cue.end>c.end?chapterExcerpt(cue,c):cue.text}</span>
+      {!closed&&<div className="tc-splits">
+        <button disabled={cues.length<2||cue.start<c.start||!boundaries.action(cue.start)}
+          onClick={()=>actions.current.split(cue.start)}>
+          {cues.length>1&&cue.start===c.start&&c.start>0?'前と結合':'ここから'}
+        </button>
+        <button disabled={cues.length<2||cue.end>c.end||!boundaries.action(cue.end)}
+          onClick={()=>actions.current.split(cue.end)}>
+          {cues.length>1&&cue.end===c.end&&boundaries.action(cue.end)==='join'?'次と結合':'ここまで'}
+        </button>
+      </div>}
     </div>
   </Fragment>);
 });

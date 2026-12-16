@@ -1,5 +1,4 @@
-import {ALL_FORMATS,BlobSource,CanvasSink,Input,UrlSource} from 'mediabunny';
-import type {Report} from './src/lib/meeting';
+import {ALL_FORMATS,BlobSource,CanvasSink,Input} from 'mediabunny';
 import {badgeDetector,sameBadge,sampleWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
 
 type Label={name?:string;id:number;image:string;at:number;seconds:number;count:number};
@@ -15,13 +14,13 @@ function thumbnail(image:ImageData,b:Badge) {
   return canvas.toDataURL('image/png');
 }
 
-export async function readLights(rows:Report['rows'],file:File|null,range:WindowTime,tint:Tint,
+export async function readLights(file:File,range:WindowTime,tint:Tint,
     signal:AbortSignal,progress:(p:ScanProgress)=>void):Promise<Scan> {
-  const windows=sampleWindows(rows,range.start,range.end);
-  if(!windows.length)throw Error('この範囲に発言はありません。');
+  const windows=sampleWindows([range],range.start,range.end);
+  if(!windows.length)throw Error('解析範囲を確認してください。');
   const lights:Light[]=[],groups:(Label&{badge:Badge})[]=[];
   let ambiguous=0;
-  const source=file?new BlobSource(file):new UrlSource(new URL('/meeting/media',location.href),{getRetryDelay:()=>null});
+  const source=new BlobSource(file);
   const input=new Input({formats:ALL_FORMATS,source});
   const stop=()=>input.dispose();
   signal.addEventListener('abort',stop,{once:true});
@@ -58,7 +57,9 @@ export async function readLights(rows:Report['rows'],file:File|null,range:Window
           }
           group.seconds+=win.end-win.start;
           group.count++;
-          lights.push({...win,id:group.id});
+          const previous=lights.at(-1);
+          if(previous?.id===group.id&&previous.end===win.start)previous.end=win.end;
+          else lights.push({...win,id:group.id});
         }
       }
       if(performance.now()-last>=160||done===windows.length) {

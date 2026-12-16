@@ -1,3 +1,4 @@
+import type {Segment} from '../../speech-client';
 import type {Report,Span} from './meeting';
 
 export type Tint='blue'|'green';
@@ -71,7 +72,7 @@ export function sameBadge(a:Badge,b:Badge) {
 }
 
 // Skip gaps without captions, and sample each overlapping time window only once.
-export function sampleWindows(rows:Report['rows'],from:number,to:number):WindowTime[] {
+export function sampleWindows(rows:readonly WindowTime[],from:number,to:number):WindowTime[] {
   const spans:WindowTime[]=[];
   for(const row of rows) {
     const start=Math.max(row.start,from),end=Math.min(row.end,to);
@@ -91,9 +92,9 @@ export function sampleWindows(rows:Report['rows'],from:number,to:number):WindowT
   return windows;
 }
 
-export function assignLights(report:Report,lights:readonly Light[],names:ReadonlyMap<number,string>,range?:WindowTime) {
-  const changes:{index:number;before:string;after:string;start:number}[]=[];
-  function match(span:Span) {
+function lightMatcher(lights:readonly Light[],names:ReadonlyMap<number,string>,range?:WindowTime) {
+  return function match(span:Span) {
+    if(!(span.end>span.start))return span.speaker;
     if(range&&(span.start<range.start||span.end>range.end))return span.speaker;
     // Evidence is weighted by elapsed time, including unknown and ambiguous samples in the denominator.
     const votes=new Map<string,number>();
@@ -110,7 +111,33 @@ export function assignLights(report:Report,lights:readonly Light[],names:Readonl
     }
     for(const [name,time] of votes)if(time>=(span.end-span.start)*.6)return name;
     return span.speaker;
-  }
+  };
+}
+
+export type SpeakerPrior={lights:Light[];range:WindowTime;labels:{id:number;name?:string}[]};
+
+// Keep the raw audio result intact for retries and for turning off visual priority.
+export function prioritizeSpeakers(segments:Segment[],prior:SpeakerPrior|null) {
+  if(!prior)return segments;
+  const match=lightMatcher(prior.lights,new Map(prior.labels.map(l=>[l.id,l.name??''])),prior.range);
+  return segments.map(row=>{
+    const spans:Span[]=Array.isArray(row.speakerIntervals)?row.speakerIntervals:[];
+    if(!spans.length) {
+      const speaker=match({...row,speaker:row.speaker??''});
+      return !speaker||speaker===row.speaker?row:{...row,speaker};
+    }
+    const intervals=spans.map(span=>{
+      const speaker=match(span);
+      return speaker===span.speaker?span:{...span,speaker};
+    });
+    if(intervals.every((item,i)=>item===spans[i]))return row;
+    return {...row,speaker:[...new Set(intervals.map(s=>s.speaker))].join(' / '),speakerIntervals:intervals};
+  });
+}
+
+export function assignLights(report:Report,lights:readonly Light[],names:ReadonlyMap<number,string>,range?:WindowTime) {
+  const changes:{index:number;before:string;after:string;start:number}[]=[];
+  const match=lightMatcher(lights,names,range);
   const rows=report.rows.map((row,index)=>{
     const intervals=row.intervals.map(s=>({...s,speaker:match(s)}));
     if(intervals.length&&intervals.every((s,i)=>s.speaker===row.intervals[i].speaker))return row;

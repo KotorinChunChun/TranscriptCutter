@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {agreedName,badgeName,badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
+import {segmentsToVtt} from '../segments-vtt.ts';
+import {prioritizeSpeakers,agreedName,badgeName,badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
 import {meetingFromSegments,readMeeting,speakerStats,transcriptText,reportContent} from '../src/lib/meeting.ts';
 
 const scan=badgeDetector(320,180,'blue');
@@ -66,4 +67,39 @@ test('a single plausible misread cannot override the acoustic speaker',()=>{
   assert.equal(agreedName(['別名','会議室','会議室']),'会議室');
   assert.equal(agreedName(['','会議室','']),'');
   assert.equal(agreedName(['甲','乙','丙']),'');
+});
+
+test('preflight works before subtitles exist and feeds partial VTT and final report without altering audio data',()=>{
+  const range={start:0,end:8};
+  const windows=sampleWindows([range],0,8);
+  assert.equal(windows.length,16);
+  const prior={range,labels:[{id:1,name:'本会場'},{id:2,name:'司会'}],lights:[
+    {start:0,end:3,id:1},{start:4,end:6,id:2},{start:6,end:7,id:1}
+  ]};
+  const raw=[
+    {id:8,start:0,end:4,text:'開始',words:[{start:1,end:2,word:'開始'}]},
+    {id:9,start:4,end:8,text:'続き',speaker:'音声',speakerIntervals:[
+      {speaker:'音声',start:4,end:6,confidence:0.8},{speaker:'音声2',start:6,end:8}
+    ]},
+    {id:10,start:8,end:9,text:'終了',speaker:'音声3'}
+  ];
+  const partial=prioritizeSpeakers(raw.slice(0,1),prior);
+  assert.match(segmentsToVtt(partial),/<v 本会場>/);
+  const final=prioritizeSpeakers(raw,JSON.parse(JSON.stringify(prior)));
+  assert.deepEqual(final[0],partial[0]);
+  assert.equal(final[0].words,raw[0].words);
+  assert.equal(final[1].speakerIntervals[0].confidence,0.8);
+  assert.equal(final[2],raw[2]);
+  assert.deepEqual(meetingFromSegments('試験',final).rows.map(r=>r.speaker),['本会場','司会 / 音声2','音声3']);
+  assert.equal(prioritizeSpeakers(raw,null),raw);
+  assert.equal(raw[0].speaker,undefined);
+  assert.equal(raw[1].speakerIntervals[0].speaker,'音声');
+});
+
+test('preflight respects range edges, unknown labels and the 60 percent threshold',()=>{
+  const rows=[{id:1,start:1,end:6,text:'字幕',speaker:'声'}];
+  const prior={labels:[{id:0,name:'司会'}],lights:[{id:0,start:1,end:4}],range:{start:1,end:6}};
+  assert.equal(prioritizeSpeakers(rows,prior)[0].speaker,'司会');
+  for(const change of [{range:{start:1,end:5}},{labels:[]},{lights:[{id:0,start:1,end:3.99}]}])
+    assert.equal(prioritizeSpeakers(rows,{...prior,...change})[0],rows[0]);
 });

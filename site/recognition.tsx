@@ -15,6 +15,9 @@ function ModelReferenceSpeed({model}:{model:Model}){
  const reference=modelReferenceSpeed(model);
  return reference.details.length?<details className="model-reference-speed"><summary>{reference.summary}</summary>{reference.details.map((line,i)=><p key={i}>{line}</p>)}</details>:<p className="model-reference-speed" role="status">{reference.summary}</p>;
 }
+import {useRecordingSpeakers,type RecordingSettings} from './meeting-lights';
+import {assignLights,prioritizeSpeakers,type SpeakerPrior} from './src/lib/meeting-lights';
+import type {Report} from './src/lib/meeting';
 import {segmentsToVtt} from './segments-vtt';
 import {formatTime} from './src/lib/vtt';
 import {RecognitionResults,isActiveJob,recognitionProgress,recognitionElapsed,recognitionLabels,transcriptionName} from './recognition-state';
@@ -29,19 +32,32 @@ import {RecognitionHistory} from './recognition-history';
 import {deletableHistory,historyPageInfo} from './recognition-history-state';
 import {useMediaRangeSeek} from './use-media-range-seek';
 import {SaveMenu,useSaveOptions} from './save-menu';
-export type RecognitionProps={shared?:{report:import('./src/lib/meeting').Report;load?:()=>void;download:()=>void}|null;onMeeting?:(file:File,segments:readonly Segment[],duration:number)=>void;incomingMedia?:File|null;active:boolean;onTransfer:(value:{vtt:string;name:string;media:File;segments?:readonly Segment[]})=>void;onActivity?:(value:{busy:boolean;label:string})=>void;sourceControls?:ReactNode};
+export type RecognitionProps={shared?:{report:Report;media:File|null;load?:()=>void;download:(report:Report)=>void}|null;onMeeting?:(file:File,segments:readonly Segment[],duration:number)=>void;incomingMedia?:File|null;active:boolean;onTransfer:(value:{vtt:string;name:string;media:File;segments?:readonly Segment[]})=>void;onActivity?:(value:{busy:boolean;label:string})=>void;sourceControls?:(file:File|null,prior:SpeakerPrior|null)=>ReactNode};
+function SharedCaptions({shared,busy,file,prior}:Pick<RecognitionProps,'shared'>&{
+ file:File|null;prior:SpeakerPrior|null;busy:boolean;
+}) {
+ const report=useMemo(()=>{
+   if(!shared||!file||shared.media!==file||!prior)return shared?.report;
+   const names=new Map(prior.labels.map(label=>[label.id,label.name??'']));
+   return assignLights(shared.report,prior.lights,names,prior.range).next;
+ },[shared,file,prior]);
+ if(!shared||!report)return null;
+ return <details className="setup-card meeting-shared">
+  <summary>共有字幕　{report.title}（{report.rows.length}件）{report!==shared.report?'・名札優先':''}</summary>
+  {shared.load&&<button className="button secondary" disabled={busy} onClick={shared.load}>この動画を使用</button>}
+  <button className="button secondary" onClick={()=>shared.download(report)}>VTTを保存</button>
+  <div>{report.rows.map((row,i)=><p key={i}><b>{row.speaker}</b>　{row.text}</p>)}</div>
+ </details>;
+}
+
 export function Recognition(props:RecognitionProps){
  const [source,setSource]=useState(()=>restoredWorkspace<{source:string}>('recognition-source')?.data.source==='browser'?'browser':'server'),[serverActivity,setServerActivity]=useState({busy:false,label:''}),[browserActivity,setBrowserActivity]=useState({busy:false,label:''}),[historyHost,setHistoryHost]=useState<HTMLDivElement|null>(null);
  const sourceSnapshot=useMemo(()=>({source}),[source]);useWorkspaceSave('recognition-source',sourceSnapshot);
  const busy=serverActivity.busy||browserActivity.busy;
  useEffect(()=>{props.onActivity?.(source==='server'?serverActivity:browserActivity);},[source,serverActivity,browserActivity,props.onActivity]);
- const shared=props.shared;
- const sourceControls=(forServer:boolean)=><>{shared&&<details className="setup-card meeting-shared">
-  <summary>共有字幕　{shared.report.title}（{shared.report.rows.length}件）</summary>
-  {shared.load&&<button className="button secondary" disabled={busy} onClick={shared.load}>この動画を使用</button>}
-  <button className="button secondary" onClick={shared.download}>VTTを保存</button>
-  <div>{shared.report.rows.map((row,i)=><p key={i}><b>{row.speaker}</b>　{row.text}</p>)}</div>
- </details>}<section className="setup-card execution-target-card"><div className="setup-static-heading"><span className="setup-number">1</span><strong>文字起こしの実行先</strong></div><div className="setup-content recognition-source"><label><select aria-label="文字起こしの実行先" disabled={busy} value={source} onChange={e=>setSource(e.target.value)}><option value="server">サーバー：TranscriptionServer（ブラウザーを閉じても実行されます）</option><option value="browser">このPC内で実行（閉じたら中断されます）</option></select></label>{forServer&&<div className="history-toolbar" ref={setHistoryHost}/>}</div></section></>;
+ const sourceControls=(forServer:boolean)=>(file:File|null,prior:SpeakerPrior|null)=><>
+ <SharedCaptions shared={props.shared} busy={busy} file={file} prior={prior}/>
+ <section className="setup-card execution-target-card"><div className="setup-static-heading"><span className="setup-number">1</span><strong>文字起こしの実行先</strong></div><div className="setup-content recognition-source"><label><select aria-label="文字起こしの実行先" disabled={busy} value={source} onChange={e=>setSource(e.target.value)}><option value="server">サーバー：TranscriptionServer（ブラウザーを閉じても実行されます）</option><option value="browser">このPC内で実行（閉じたら中断されます）</option></select></label>{forServer&&<div className="history-toolbar" ref={setHistoryHost}/>}</div></section></>;
  return <><div hidden={source!=='server'}><ServerRecognition {...props} active={props.active&&source==='server'} sourceControls={sourceControls(true)} historyHost={historyHost} onActivity={setServerActivity}/></div><div hidden={source!=='browser'}><BrowserRecognition {...props} sourceControls={sourceControls(false)} active={props.active&&source==='browser'} onActivity={setBrowserActivity}/></div></>;
 }
 function SetupCard({number,title,summary,active,disabled,onOpen,children,tone}:{number:SetupStep;title:string;summary:string;active:boolean;disabled:boolean;onOpen:()=>void;children:ReactNode;tone?:'warning'|'error'}){
@@ -49,7 +65,7 @@ function SetupCard({number,title,summary,active,disabled,onOpen,children,tone}:{
  return <section className="setup-card" data-current={expanded} data-tone={tone}><button className="setup-toggle" aria-expanded={expanded} aria-controls={`setup-${number}`} disabled={disabled} onClick={()=>{if(active)setCollapsed(!collapsed);else{setCollapsed(false);onOpen();}}}><span className="setup-number">{number+1}</span><span className="setup-label"><strong>{title}</strong>{summary&&<span>{summary}</span>}</span><span aria-hidden="true">{expanded?'−':'＋'}</span></button><div className="setup-content" id={`setup-${number}`} hidden={!expanded}>{children}</div></section>;
 }
 function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,sourceControls,incomingMedia}:RecognitionProps&{historyHost:HTMLDivElement|null}){
- const [restored]=useState(()=>restoredWorkspace<{range:RangeSelection;step:SetupStep;job:Job|null;segments:Segment[];serverUrl:string}>('server-recognition'));
+ const [restored]=useState(()=>restoredWorkspace<{recording?:RecordingSettings;range:RangeSelection;step:SetupStep;job:Job|null;segments:Segment[];serverUrl:string}>('server-recognition'));
  const restoreJob=useRef(!!restored?.data.job),restoreSetup=useRef(!!restored);
  const client=useRef(new SpeechClient(speechSessionClientId())).current,reader=useRef(new RecognitionResults(client)).current;
  const resultList=useRef<HTMLDivElement>(null),player=useRef<HTMLMediaElement>(null),pendingCancel=useRef(false),owned=useRef(new Set<string>()),jobFile=useRef(''),uploadStarted=useRef(0);
@@ -59,11 +75,16 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  const uploadedHashes=useRef(new Map<string,string>());
  const historyEpoch=useRef(0);
  const [historyOpen,setHistoryOpen]=useState(false),[historyLoading,setHistoryLoading]=useState(false),[historyError,setHistoryError]=useState(''),[historyPage,setHistoryPage]=useState(0),[historyTotal,setHistoryTotal]=useState(0),[historyHasNext,setHistoryHasNext]=useState(false),[canDeleteHistory,setCanDeleteHistory]=useState(false),[pendingDelete,setPendingDelete]=useState<Job|null>(null),[deleting,setDeleting]=useState(false);
- const [job,setJob]=useState<Job|null>(restored?.data.job??null),[segments,setSegments]=useState<Segment[]>(restored?.data.segments??[]),[upload,setUpload]=useState(false),[progress,setProgress]=useState(0),[jobs,setJobs]=useState<Job[]>([]),[search,setSearch]=useState('');
+ const [job,setJob]=useState<Job|null>(restored?.data.job??null),[rawSegments,setSegments]=useState<Segment[]>(restored?.data.segments??[]),[upload,setUpload]=useState(false),[progress,setProgress]=useState(0),[jobs,setJobs]=useState<Job[]>([]),[search,setSearch]=useState('');
  const [serverUrl,setServerUrl]=useState('http://127.0.0.1:8769/'),[connectedUrl,setConnectedUrl]=useState(restored?.data.serverUrl??'http://127.0.0.1:8769/'),[serverKey,setServerKey]=useState(''),[showConnection,setShowConnection]=useState(false),[connecting,setConnecting]=useState(false);
  const [authMode,setAuthMode]=useState<string|null>(null),[keyRequired,setKeyRequired]=useState(false);
  const [setupStep,setSetupStep]=useState<SetupStep>(restored?.data.step??1),[serverReady,setServerReady]=useState<boolean|undefined>(),[serverReason,setServerReason]=useState('');
- const snapshot=useMemo(()=>({range:range.value,step:setupStep,job,segments,serverUrl:connectedUrl}),[range.value,setupStep,job,segments,connectedUrl]);useWorkspaceSave('server-recognition',snapshot,file);
+ const sourceMatches=!!file&&!!job&&!!mediaHash&&(matchesSource(job,mediaHash,file.size)||uploadedHashes.current.get(job.id)===mediaHash||confirmedSource?.id===job.id&&confirmedSource.hash===mediaHash);
+ const recording=useRecordingSpeakers(file,player,active,upload||isActiveJob(job),restored?.data.recording);
+ const segments=useMemo(()=>prioritizeSpeakers(rawSegments,sourceMatches?recording.prior:null),[rawSegments,sourceMatches,recording.prior]);
+ const snapshot=useMemo(()=>({range:range.value,step:setupStep,job,segments:rawSegments,recording:recording.saved,serverUrl:connectedUrl}),
+   [range.value,setupStep,job,rawSegments,recording.saved,connectedUrl]);
+ useWorkspaceSave('server-recognition',snapshot,file);
  const connectionError=(e:unknown)=>{const required=needsBearerKey(e);setConnected(false);setKeyRequired(required);if(required)setAuthMode('bearer');setShowConnection(true);setSetupStep(1);setError(String(e));};
  const [updatedAt,setUpdatedAt]=useState(0),[pollError,setPollError]=useState(''),[clock,setClock]=useState(Date.now()),[page,setPage]=useState(0),[follow,setFollow]=useState(true);
  const choices=modelsForSpeakerMode(models,speakerMode),modes=speakerModes(models),diarize=speakerMode!=='none';
@@ -114,7 +135,6 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  const estimate=finishEstimate(job,clock);
  const openStep=(step:SetupStep)=>{setShowConnection(false);setSetupStep(step);};
  const currentStep=showConnection?1:setupStep,hasResult=!!job||upload;
- const sourceMatches=!!file&&!!job&&!!mediaHash&&(matchesSource(job,mediaHash,file.size)||uploadedHashes.current.get(job.id)===mediaHash||confirmedSource?.id===job.id&&confirmedSource.hash===mediaHash);
  const confirmLegacySource=async()=>{if(!job||!file||!mediaHash||sourceIdentity(job))return;const id=job.id,hash=mediaHash;if(await confirmAction('この履歴には元動画の内容照合情報がありません。認識元名：'+String(job.fileName??'不明')+'、選択名：'+file.name+'。同じ元動画であることを確認して引き継ぎますか？'))setConfirmedSource({id,hash});};
  const canCancel=upload||isActiveJob(job)&&!!job&&(owned.current.has(job.id)||job.clientId==='transcript-cutter');
  const openHistoryJob=async(selected:Job)=>{if(busy)return;reader.select(selected.id);setSegments([]);setUpdatedAt(0);setPage(0);setJob(selected);setHistoryOpen(false);setPendingDelete(null);openStep(4);jobFile.current='';await refresh();};
@@ -125,7 +145,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  {error&&<p role="alert" className="error">{error}</p>}
  {healthError&&<p role="alert" className="error">準備状況を確認できません。{healthError}</p>}
  {connected&&preparation.blocked&&<div className="server-preparation" role="status"><strong>{preparation.label}</strong><progress aria-label="サーバーの準備進捗" max={1} value={preparation.fraction}/>{preparation.message&&<span>{preparation.message}</span>}</div>}
- <div className="panes"><section className="setup-column" aria-label="文字起こしの準備">{sourceControls}
+ <div className="panes"><section className="setup-column" aria-label="文字起こしの準備">{sourceControls?.(file,recording.prior)}{recording.controls}
  <SetupCard number={1} title="サーバー接続" tone={!connecting&&!connectionCurrent?'error':undefined} summary={connecting?'接続を確認中':connectionCurrent?`接続済み · ${connectedUrl}`:connected?`未接続（接続先の変更が未反映） · ${serverUrl}`:`エラー：未接続 · ${serverUrl}`} active={currentStep===1} disabled={connecting} onOpen={()=>openStep(1)}>
   <div className="connection-settings"><input type="url" aria-label="文字起こしサーバーURL" value={serverUrl} disabled={busy||connecting} onChange={e=>{setServerUrl(e.target.value);setServerKey('');setKeyRequired(false);setAuthMode(null);}}/>
 
@@ -143,7 +163,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
   <button className="next-step primary-action" disabled={!workflow.allowed[3]||busy} onClick={()=>openStep(3)}>次へ：動画・音声</button>
  </SetupCard>
  <SetupCard number={3} title="動画・音声" summary={file?.name??'未選択'} active={currentStep===3} disabled={busy||connecting||!workflow.allowed[3]&&!job} onOpen={()=>openStep(3)}>
-  <MediaDrop disabled={busy} onLoad={load} label="工程1の動画ドロップ領域">{url&&file&&<RecognitionMediaPreview file={file} url={url} player={player} onLoadedMetadata={rangeSeek.loaded} onSeeked={rangeSeek.seeked} onTimeUpdate={rangeSeek.timeUpdate} onError={()=>setError('この形式はブラウザーでプレビューできません。')}/>}</MediaDrop>
+  <MediaDrop disabled={busy} onLoad={load} label="工程1の動画ドロップ領域">{url&&file&&<RecognitionMediaPreview file={file} url={url} player={player} onLoadedMetadata={()=>{recording.loaded();rangeSeek.loaded();}} onSeeked={rangeSeek.seeked} onTimeUpdate={rangeSeek.timeUpdate} onError={()=>setError('この形式はブラウザーでプレビューできません。')}/>}</MediaDrop>
   {file&&<button className="next-step primary-action" onClick={()=>openStep(4)}>次へ：文字起こし</button>}
  </SetupCard>
  <SetupCard number={4} title={job&&!busy?"次回の文字起こし":"文字起こし"} summary={upload?'送信中':job?statusLabel:''} active={currentStep===4} disabled={connecting||!workflow.allowed[4]&&!job} onOpen={()=>openStep(4)}>

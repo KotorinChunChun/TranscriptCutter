@@ -16,7 +16,11 @@ test('historical character speed retains conditions without presenting audio thr
  const wrong=entry();wrong.x_meeting.modelInfo.id='whisper/base';assert.equal(modelReferenceSpeed(wrong).summary,'参考速度：未提供');
 });
 test('catalog metadata is retained without adding inventory-only or unsupported choices',async()=>{
- const client=new SpeechClient();let paths=[];const missing=entry();missing.id='unknown/tiny';missing.x_meeting.engineId='unknown';
- client.request=async path=>{paths.push(path);return path==='/api/health'?{appId:'meeting-transcriber',protocolVersion:3,capabilities:{modelInformation:true},modelInformationUrl:'/api/models'}:{data:[entry(),missing]};};
+ const client=new SpeechClient();let paths=[];
+ const ready=entry(),missing=entry(),inventoryOnly=entry();
+ ready.x_meeting.modelInfo.availability='ready';
+ missing.x_meeting.modelInfo.availability='ready';
+ missing.id='unknown/tiny';missing.x_meeting.engineId='unknown';
+ client.request=async path=>{paths.push(path);return path==='/api/health'?{appId:'meeting-transcriber',protocolVersion:3,capabilities:{modelInformation:true},modelInformationUrl:'/api/models'}:{data:[ready,missing,inventoryOnly]};};
  const result=await client.connect();assert.equal(result.models.length,1);assert.equal(result.models[0].x_meeting.modelInfo.referenceSpeed.characters,90);assert.deepEqual(paths,['/api/health','/v1/models']);
 });

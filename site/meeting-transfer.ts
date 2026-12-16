@@ -34,7 +34,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     reportStage('現在の編集を保存ポイントに記録中');
     await ed.checkpoint();
   }
-  const [shared,setShared]=useState<{source:MeetingSource;loaded:boolean}|null>(null);
+  const [shared,setShared]=useState<{source:MeetingSource;media:File|null}|null>(null);
   const controller=useRef<AbortController|null>(null);
   const cache=useRef<{key:string;file:File}|null>(null);
   function editor() {
@@ -174,19 +174,19 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
       const current=input;
       const file=current.media??(editorRef.current&&connected(current,editorRef.current)?editorRef.current.file:null);
       const present=!!file&&slots.every(s=>s?.file&&fileKey(s.file)===fileKey(file));
-      let loaded=present;
+      let loaded=present?file:null;
       if(movie(current)&&!present&&(requested||!occupied)) {
         if(occupied&&!await confirmAction('文字起こし画面の動画と認識結果を切り替えますか？'))return;
         const media=file??await mediaFor(current,signal);
         signal.throwIfAborted();
-        if(media){recognize(media);loaded=true;}
+        if(media){recognize(media);loaded=media;}
       }
-      setShared({source:current,loaded});
+      setShared({source:current,media:loaded});
       show(1);
     });
   }
   return {actions,setSource,toEditor,toMeeting,toRecognition,loading,progress,label:progressLabel(progress),problem,clear:()=>setProblem(''),
     cancel:()=>controller.current?.abort(),
-    shared:shared&&{report:shared.source.report,load:!shared.loaded&&movie(shared.source)?()=>toRecognition(false,shared.source):undefined,
-      download:()=>download('共有字幕.vtt',meetingVtt(shared.source.report),'text/vtt;charset=utf-8')}};
+    shared:shared&&{report:shared.source.report,media:shared.media,load:!shared.media&&movie(shared.source)?()=>toRecognition(false,shared.source):undefined,
+      download:(report:Report)=>download('共有字幕.vtt',meetingVtt(report),'text/vtt;charset=utf-8')}};
 }

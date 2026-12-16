@@ -1,8 +1,9 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type RefObject} from 'react';
+import {createPortal} from 'react-dom';
+import {ScanLine} from 'lucide-react';
 import {Modal} from './components/editor-ui';
-import {clock,type Report} from './src/lib/meeting';
-import {meetingSpeakers} from './src/lib/meeting-speakers';
-import {assignLights,type Tint} from './src/lib/meeting-lights';
+import {clock} from './src/lib/meeting';
+import type {Tint} from './src/lib/meeting-lights';
 import {formatTime,parseTimestamp} from './src/lib/vtt';
 import {readLights,type Scan,type ScanProgress} from './meeting-light-reader';
 import {readBadgeNames} from './meeting-ocr';
@@ -18,26 +19,56 @@ function seconds(value:string) {
 }
 const stamp=(t:number)=>formatTime(t*1000,true);
 
-export function LightDialog({report,file,duration,position,close,apply,onBusy,cached,remember}:{
-  cached:Scan|null;remember:(result:Scan)=>void;
-  report:Report;file:File|null;duration:number;position:number;
-  close:()=>void;apply:(next:Report,original:Report,automatic?:boolean)=>void;onBusy:(busy:boolean)=>void;
+// Keep the prior with this recognition workspace and its exact media object.
+// The preview supplies actual video dimensions, including for audio-only MP4 files.
+export type RecordingSettings={scan:Scan;enabled:boolean};
+export function useRecordingSpeakers(file:File|null,player:RefObject<HTMLMediaElement|null>,
+    active:boolean,busy:boolean,initial?:RecordingSettings) {
+  const [video,setVideo]=useState<{file:File;duration:number}|null>(null);
+  const [editing,setEditing]=useState<File|null>(null);
+  const [selection,setSelection]=useState(()=>file&&initial?{file,...initial}:null);
+  const current=selection?.file===file?selection:null;
+  useEffect(()=>{
+    setSelection(prev=>prev?.file===file?prev:null);
+    setVideo(prev=>prev?.file===file?prev:null);
+    setEditing(null);
+  },[file]);
+  useEffect(()=>{if(!active)setEditing(null);},[active]);
+  const saved=useMemo(()=>current?{enabled:current.enabled,scan:{...current.scan,
+    labels:current.scan.labels.map(label=>({...label,image:''}))}}:undefined,[current]);
+  function loaded() {
+    const v=player.current;
+    setVideo(file&&v instanceof HTMLVideoElement&&v.videoWidth>0&&Number.isFinite(v.duration)&&v.duration>0
+      ?{file,duration:v.duration}:null);
+  }
+  const controls=file&&video?.file===file&&<section className="setup-card recording-speakers">
+    <button className="button secondary" disabled={busy} aria-haspopup="dialog"
+      onClick={()=>{player.current?.pause();setEditing(file);}}>
+      <ScanLine size={18}/>録画の発言者を優先
+    </button>
+    {current&&<label><input type="checkbox" checked={current.enabled} disabled={busy}
+      onChange={e=>setSelection({...current,enabled:e.target.checked})}/>
+      名札 {current.scan.labels.filter(l=>l.name).length}件を使用</label>}
+    {active&&editing===file&&createPortal(<LightDialog file={file} duration={video.duration}
+      position={player.current?.currentTime??0} cached={current?.scan??null}
+      close={()=>setEditing(null)} apply={scan=>{setSelection({file,scan,enabled:true});setEditing(null);}}/>,document.body)}
+  </section>;
+  return {controls,loaded,saved,prior:current?.enabled?current.scan:null};
+}
+
+function LightDialog({file,duration,position,close,apply,cached}:{
+  cached:Scan|null;file:File;duration:number;position:number;
+  close:()=>void;apply:(scan:Scan)=>void;
 }) {
   const [tint,setTint]=useState<Tint>(cached?.tint??'blue');
   const [from,setFrom]=useState(stamp(cached?.range.start??0)),[to,setTo]=useState(stamp(cached?.range.end??duration));
   const [progress,setProgress]=useState<ScanProgress|null>(null);
   const [error,setError]=useState('');
   const [scan,setScan]=useState<Scan|null>(cached);
-  const [choosing,setChoosing]=useState<number|null>(null);
   const [names,setNames]=useState(()=>detectedNames(cached));
-  const [auto,setAuto]=useState(true);
-  const [applied,setApplied]=useState<{original:Report;count:number}|null>(null);
-  const original=applied?.original??report;
-  const edited=scan?.labels.some(l=>(names.get(l.id)??'')!==(l.name??''));
   const abort=useRef<AbortController|null>(null);
-  const speakers=useMemo(()=>[...meetingSpeakers(report).keys()],[report]);
-  const invalid=[...names.values()].some(s=>/\s\/\s/.test(s.trim()));
-  const preview=useMemo(()=>scan?assignLights(original,scan.lights,names,scan.range):null,[original,scan,names]);
+  const invalid=[...names.values()].some(s=>/\s\/\s|[\r\n<>]/.test(s.trim()));
+  const count=[...names.values()].filter(s=>s.trim()).length;
   useEffect(()=>()=>{abort.current?.abort();},[]);
   async function analyse() {
     if(abort.current)return;
@@ -47,43 +78,31 @@ export function LightDialog({report,file,duration,position,close,apply,onBusy,ca
     }
     const controller=new AbortController();
     abort.current=controller;
-    setError('');setProgress({done:0,total:0,time:start});onBusy(true);
+    setError('');setProgress({done:0,total:0,time:start});
     try {
-      const result=await readLights(report.rows,file,{start,end},tint,controller.signal,setProgress);
+      const result=await readLights(file,{start,end},tint,controller.signal,setProgress);
       await readBadgeNames(result,controller.signal,setProgress);
       controller.signal.throwIfAborted();
-      const found=detectedNames(result);
-      setScan(result);remember(result);setNames(found);
-      if(auto) {
-        const {changes,next}=assignLights(report,result.lights,found,result.range);
-        if(changes.length) {
-          setApplied({original:report,count:changes.length});
-          apply(next,report,true);
-        }
-      }
+      setScan(result);setNames(detectedNames(result));
     } catch(e) {
       if(!controller.signal.aborted)setError(e instanceof Error?e.message:'録画を解析できませんでした。');
     } finally {
-      abort.current=null;setProgress(null);onBusy(false);
+      abort.current=null;setProgress(null);
     }
   }
   function cancel() {
     abort.current?.abort();
     close();
   }
-  const count=preview?.changes.length??0;
   return <div className="meeting-lights" onDrop={e=>{e.preventDefault();e.stopPropagation();}}>
     <Modal wide title="録画の発言者を優先" onClose={cancel} footer={<>
-      {scan&&<button onClick={()=>{setScan(null);setApplied(null);setChoosing(null);setNames(new Map());}}>条件に戻る</button>}
+      {scan&&<button onClick={()=>{setScan(null);setNames(new Map());}}>条件に戻る</button>}
       {!scan&&!progress&&cached&&<button onClick={()=>{setScan(cached);setNames(detectedNames(cached));setError('');}}>前回の結果</button>}
-      <button onClick={cancel}>{progress?'解析を中止':applied?'閉じる':'キャンセル'}</button>
+      <button onClick={cancel}>{progress?'解析を中止':'キャンセル'}</button>
       {!scan&&!progress&&<button className="meeting-generate" onClick={()=>void analyse()}>録画を解析</button>}
-      {scan&&scan.labels.length>0&&<button className="meeting-generate" disabled={invalid||(applied?!edited:!count)}
-        onClick={()=>{
-          if(!preview||invalid||!scan)return;
-          remember({...scan,labels:scan.labels.map(label=>({...label,name:names.get(label.id)?.trim()}))});
-          apply(preview.next,original);
-        }}>{applied?'修正を反映':count+'件に反映'}</button>}
+      {scan&&scan.labels.length>0&&<button className="meeting-generate" disabled={invalid||!count}
+        onClick={()=>apply({...scan,labels:scan.labels.map(label=>({...label,name:names.get(label.id)?.trim()}))})}>
+        {count}件を文字起こしに使用</button>}
     </>}>
       {!scan&&!progress&&<>
         <div className="ml-tint" role="group" aria-label="名札の背景色">
@@ -97,7 +116,6 @@ export function LightDialog({report,file,duration,position,close,apply,onBusy,ca
           <button onClick={()=>{setFrom(stamp(0));setTo(stamp(duration));}}>全体</button>
           <button onClick={()=>{setFrom(stamp(Math.max(0,position-30)));setTo(stamp(Math.min(duration,position+30)));}}>再生位置の前後30秒</button>
         </div>
-        <label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> 読み取れた話者名・会場名を自動反映</label>
         <p>対象は録画内で背景が点灯する白文字の名札です。画像はこのブラウザー内で処理します。</p>
       </>}
       {progress&&<div role="status">
@@ -113,37 +131,19 @@ export function LightDialog({report,file,duration,position,close,apply,onBusy,ca
       {scan&&!scan.labels.length&&<p role="status">単独で点灯した名札を特定できませんでした。元の話者を維持します。</p>}
       {scan&&scan.labels.length>0&&<>
         {scan.ocrFailed&&<p role="alert">名前の読み取りを完了できませんでした。空欄は手動で設定できます。</p>}
-        {applied&&<strong role="status">{applied.count}件の発言に話者名を自動反映しました。</strong>}
-        <div className="ml-summary"><strong>名札候補 {scan.labels.length}件</strong>
-          <span>{applied&&!edited?'反映済み':'変更'} {count}件　維持 {report.rows.length-count}件</span>
-        </div>
+        <div className="ml-summary"><strong>名札候補 {scan.labels.length}件</strong><span>設定済み {count}件</span></div>
         <p>発言区間の60%以上で単独点灯した名前を優先。空欄は割り当てません。</p>
         <div className="ml-list">
           {scan.labels.map((label,i)=><div className="ml-label" key={label.id}>
-            <span className="ml-image"><img alt={'名札候補 '+(i+1)} src={label.image}/></span>
+            <span className="ml-image">{label.image?<img alt={'名札候補 '+(i+1)} src={label.image}/>:'名札候補 '+(i+1)}</span>
             <span>初回 {clock(label.at)}<br/>点灯 {label.seconds.toFixed(1)}秒</span>
             <div className="ml-bind">
               <input aria-label={'名札'+(i+1)+'の話者名・会場名'} placeholder="話者名・会場名" maxLength={100}
                 value={names.get(label.id)??''} onChange={e=>setNames(new Map(names).set(label.id,e.target.value))}/>
-              <button aria-label={'名札'+(i+1)+'に現在の話者を選択'} aria-expanded={choosing===label.id}
-                onClick={()=>setChoosing(choosing===label.id?null:label.id)}>選択</button>
             </div>
-            {choosing===label.id&&<div className="ml-existing">
-              {speakers.map(s=><button key={s} onClick={()=>{
-                setNames(new Map(names).set(label.id,s));setChoosing(null);
-              }}>{s}</button>)}
-            </div>}
           </div>)}
         </div>
-        {invalid&&<p role="alert">話者名に区切り文字「 / 」は使えません。</p>}
-        {preview&&count>0&&<details open>
-          <summary>変更内容　{count}件</summary>
-          <div className="ml-changes">{preview.changes.map(c=><div key={c.index}>
-            <time>{clock(c.start)}</time><span>{c.before} → <b>{c.after}</b></span>
-            <span>{original.rows[c.index].text.slice(0,90)}</span>
-          </div>)}</div>
-        </details>}
-        {report.summary&&<p>作成済みの要約とタスクは変更されません。</p>}
+        {invalid&&<p role="alert">話者名に「 / 」「&lt;」「&gt;」は使えません。</p>}
       </>}
     </Modal>
   </div>;
