@@ -1,4 +1,5 @@
-import {useEffect,useMemo,useState,type RefObject} from 'react';
+import {everyone,speakerGain,scheduleGain,toggleSpeaker,type Selection,type Speakers} from './src/lib/meeting-audio';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
 import {findActiveTimedItems} from './src/lib/transcript-playback';
 import {speakerIndex} from './src/lib/meeting-speakers';
 import type {speakerStats} from './src/lib/meeting';
@@ -59,4 +60,59 @@ export function useSpeakingNames(player:RefObject<HTMLVideoElement|null>,url:str
     };
   },[player,url,active,index]);
   return names;
+}
+
+type Output={context:AudioContext;gain:GainNode};
+
+export function useSpeakerAudio(player:RefObject<HTMLVideoElement|null>,speakers:Speakers) {
+  const output=useRef<Output|null>(null);
+  const [filter,setFilter]=useState({speakers,selection:everyone});
+  const [error,setError]=useState('');
+  // Name changes, merges and undo replace the timeline. Never mute a stale identity.
+  const selection=filter.speakers===speakers?filter.selection:everyone;
+  const changes=useMemo(()=>speakerGain(speakers,selection),[speakers,selection]);
+  function select(next:Selection) {
+    const video=player.current;
+    if(!video)return;
+    setError('');
+    if(!output.current) {
+      let context:AudioContext|undefined;
+      try {
+        context=new AudioContext();
+        const gain=context.createGain();
+        gain.connect(context.destination);
+        context.createMediaElementSource(video).connect(gain);
+        output.current={context,gain};
+      } catch {
+        void context?.close();
+        setError('この環境では話者別の音声再生を利用できません。');
+        return;
+      }
+    }
+    const {context}=output.current;
+    if(context.state!=='running')void context.resume().catch(()=>setError('音声を再開できませんでした。'));
+    setFilter({speakers,selection:next});
+  }
+  useLayoutEffect(()=>{
+    const video=player.current;
+    const graph=output.current;
+    if(!video||!graph)return;
+    const {context,gain}=graph;
+    const sync=()=>{
+      const playing=!video.paused&&!video.seeking&&!video.ended&&video.readyState>=2;
+      scheduleGain(gain.gain,changes,context.currentTime,video.currentTime,playing?video.playbackRate:0);
+    };
+    sync();
+    if(selection===everyone)return;
+    const events=['play','playing','pause','waiting','seeking','seeked','ratechange','timeupdate','ended'];
+    events.forEach(event=>video.addEventListener(event,sync));
+    return ()=>events.forEach(event=>video.removeEventListener(event,sync));
+  },[changes,player,selection]);
+  useEffect(()=>()=>{
+    const graph=output.current;
+    output.current=null;
+    if(graph)void graph.context.close();
+  },[]);
+  return {selection,error,reset:()=>select(everyone),
+    toggle:(name:string,mode:'solo'|'mute')=>select(toggleSpeaker(selection,name,mode))};
 }

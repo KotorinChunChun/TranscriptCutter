@@ -153,3 +153,17 @@
   .meeting-speed button { padding:3px 9px; }
   .meeting-caption { align-items:flex-start; }
 }
+
+.meeting-speaker>div { flex-wrap:wrap; gap:6px; }
+.meeting .meeting-speaker-name { flex:1 1 96px; justify-content:flex-start; }
+.meeting-speaker-name strong { margin-right:0; }
+.meeting-listen { display:flex; gap:4px; margin-left:auto; }
+.meeting-listen button { min-height:32px; padding:2px 6px; gap:4px; }
+.meeting-listen button[aria-pressed=true] { color:white; border-color:#086a54; background:#086a54; }
+.meeting-listen button:last-child[aria-pressed=true] { border-color:#a4332c; background:#a4332c; }
+.meeting-audio-status { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:4px 12px; background:#e1f3ec; color:#165447; }
+.meeting-audio-status strong { overflow-wrap:anywhere; flex:1; }
+.meeting-audio-status button { padding:2px 8px; }
+@media(max-width:540px) {
+  .meeting-listen { order:1; flex-basis:100%; justify-content:flex-end; }
+}
