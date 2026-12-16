@@ -1,5 +1,5 @@
 import type {Segment} from '../../speech-client';
-import {parseVtt} from './vtt';
+import {parseVtt,serializeVtt} from './vtt';
 
 export type Span = {start: number; end: number; speaker: string};
 export type Utterance = Span & {text: string; intervals: Span[]};
@@ -152,4 +152,13 @@ export function meetingText(report:Report) {
 export function transcriptText(report:Report) {
   return ['# '+md(report.title)+'　文字起こし','',...report.rows.map(row=>
     '- '+clock(row.start)+'–'+clock(row.end)+' '+md(row.speaker)+'　'+md(row.text)),''].join('\n');
+}
+
+// VTT has one outer clock per utterance. Keep its text once, even for a shared turn.
+export function meetingVtt(report:Report) {
+  return serializeVtt(report.rows.map((row,i)=>{
+    const start=Math.round(row.start*1000),id=String(i+1);
+    return {id,sourceIds:[id],sourceCount:1,start,end:Math.max(start+1,Math.round(row.end*1000)),
+      speaker:row.speaker,text:row.text};
+  }),{speakerFormat:'voice'});
 }

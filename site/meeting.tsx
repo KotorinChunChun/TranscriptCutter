@@ -6,7 +6,7 @@ import {MeetingPicker} from './meeting-picker';
 import {checkMeetingVideo, readMeetingFile} from './src/lib/meeting-files';
 import {SpeakerDialog} from './meeting-speakers';
 import {restoreLocal,type LocalReport} from './src/lib/meeting-speakers';
-import {Pencil,Undo2,AudioLines,ScanLine,Headphones,VolumeX} from 'lucide-react';
+import {Pencil,Undo2,AudioLines,ScanLine,Headphones,VolumeX,Volume2} from 'lucide-react';
 import {LightDialog} from './meeting-lights';
 import type {Scan} from './meeting-light-reader';
 import {useSpeakingNames,useSpeakerAudio} from './meeting-playback';
@@ -296,12 +296,10 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
           <span>{clock(time)} / {clock(duration)}</span>
         </div>}
         {audio.error&&<span role="alert">{audio.error}</span>}
-        {url&&(audio.selection.solo!==null||audio.selection.muted.size>0)&&<div className="meeting-audio-status">
-          <strong role="status">{audio.selection.solo!==null?audio.selection.solo+' のみ再生':audio.selection.muted.size+'人をミュート中'}</strong>
-          <button onClick={audio.reset}>全員に戻す</button>
-        </div>}
         <div className="meeting-tracks">
           <div className="meeting-caption"><strong>話者別タイムライン</strong>
+            {url&&(audio.selection.solo!==null||audio.selection.muted.size>0)&&
+              <button onClick={audio.reset} title="全員に戻す" aria-label="全員に戻す"><Volume2 size={18}/></button>}
             <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>editSpeaker('')}><Pencil size={16}/>話者名の変更・統合</button>
             {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}><Undo2 size={16}/>変更を戻す</button>}
             {!url&&<span>{clock(time)} / {clock(duration)}</span>}</div>
@@ -317,10 +315,10 @@ function Meeting({source, active, onReport, onBusy, openButton}: {
               {url&&<div className="meeting-listen">
                 <button aria-label={s.name+'だけ聞く'} title="この話者だけ聞く"
                   aria-pressed={audio.selection.solo===s.name} onClick={()=>audio.toggle(s.name,'solo')}>
-                  <Headphones size={16}/>単独</button>
+                  <Headphones size={18} aria-hidden="true"/></button>
                 <button aria-label={s.name+'をミュート'} title="この話者をミュート"
                   aria-pressed={audio.selection.muted.has(s.name)} onClick={()=>audio.toggle(s.name,'mute')}>
-                  <VolumeX size={16}/>ミュート</button>
+                  <VolumeX size={18} aria-hidden="true"/></button>
               </div>}
               <span>{clock(s.seconds)}</span><b>{s.percent.toFixed(1)}%</b></div>
             <button className="meeting-lane" aria-label={s.name+'の発言位置'} onClick={e=>{

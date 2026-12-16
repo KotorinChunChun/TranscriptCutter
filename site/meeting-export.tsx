@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
-import {ChevronDown,Download,FileText,FileCode2,FileDown,MessageSquareText} from 'lucide-react';
-import {meetingText,reportContent,transcriptText,type Report} from './src/lib/meeting';
+import {ChevronDown,Download,FileText,FileCode2,FileDown,MessageSquareText,Subtitles} from 'lucide-react';
+import {meetingVtt,meetingText,reportContent,transcriptText,type Report} from './src/lib/meeting';
 import {meetingHtml} from './src/lib/meeting-html';
 import {meetingPdf} from './src/lib/meeting-pdf';
 
@@ -15,7 +15,8 @@ const options=[
   ['レポートをMarkdownで出力',FileText],
   ['レポートをHTMLで出力',FileCode2],
   ['レポートをPDFで出力',FileDown],
-  ['文字起こしをMarkdownで出力',MessageSquareText]
+  ['文字起こしをMarkdownで出力',MessageSquareText],
+  ['文字起こしをVTTで出力',Subtitles]
 ] as const;
 
 export function ReportMenu({report,active,onError}:{report:Report;active:boolean;onError:(s:string)=>void}) {
@@ -49,6 +50,7 @@ export function ReportMenu({report,active,onError}:{report:Report;active:boolean
         setBusy(true);
         download(name+'.pdf',await meetingPdf(view),'application/pdf');
       }
+      if(i===4)download(base+'-文字起こし.vtt',meetingVtt(report),'text/vtt;charset=utf-8');
       if(i===3)download(base+'-文字起こし.md',transcriptText(report),'text/markdown;charset=utf-8');
     } catch(e){onError(e instanceof Error?e.message:'出力できませんでした。');}
     finally {setBusy(false);}

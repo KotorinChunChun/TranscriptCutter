@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {meetingFromSegments, meetingFromVtt, readMeeting, speakerStats, meetingText} from '../src/lib/meeting.ts';
+import {meetingVtt, meetingFromSegments, meetingFromVtt, readMeeting, speakerStats, meetingText} from '../src/lib/meeting.ts';
 import {createCodexCleanup} from '../../scripts/codex-cleanup.mjs';
 
 test('speech shares union overlaps per speaker, clip to cues and retain simultaneous speakers', () => {
@@ -156,4 +156,17 @@ test('HTML opens with speaker times and numbers the following sections consecuti
   const html=meetingHtml(reportContent(report));
   assert.match(html,/<\/header>\s*<section><h2><b>01<\/b>話者別の発言時間<\/h2>\s*<table>/);
   assert.match(html,/<td>司会<\/td>.*<td>00:00:07<\/td><td>100.0%<\/td>/);
+});
+
+test('meeting VTT carries corrected voices and millisecond times without the report',()=>{
+  const report=meetingFromSegments('試験',[
+    {start:1.234,end:2.789,speaker:'甲',text:'<確認> & 続き'},
+    {start:3,end:4,speaker:'甲 / 乙',text:'同時発言'}
+  ]);
+  report.summary={notes:[{title:'要約のみ',detail:'記録',source:0}],tasks:[],custom:[]};
+  const changed=renameMeetingSpeakers(report,new Set(['甲']),'会場＆A');
+  const vtt=meetingVtt(changed);
+  assert.match(vtt,/00:00:01\.234 --> 00:00:02\.789/);
+  assert.doesNotMatch(vtt,/要約のみ/);
+  assert.deepEqual(meetingFromVtt('試験',vtt).rows,changed.rows);
 });
