@@ -264,6 +264,22 @@ function positiveBounds(cue: Cue, from: number, to: number): { start: number; en
 export function timeRangesForText(doc: EditorDocument, spans: readonly TextSpan[]): {start:number;end:number}[] {
   return validatedTextSpans(doc, spans).map(span => textCutCandidate(doc.cueById.get(span.cueId)!, span.from, span.to)).map(({start,end})=>({start,end}));
 }
+/** A split may pass through a cue. Display just the part that belongs to this chapter. */
+export function chapterExcerpt(cue:Cue,range:{start:number;end:number}):string {
+  function offset(ms:number) {
+    if(ms<=cue.start) return 0;
+    if(ms>=cue.end) return cue.text.length;
+    let lo=0,hi=cue.text.length;
+    while(lo<hi) {
+      const mid=Math.floor((lo+hi)/2);
+      if(timeAt(cue,mid)<ms) lo=mid+1; else hi=mid;
+    }
+    while(lo<cue.text.length&&!isTextBoundary(cue.text,lo)) lo++;
+    return lo;
+  }
+  return cue.text.slice(offset(range.start),offset(range.end))||'…';
+}
+
 export function textSpansForTime(doc: EditorDocument, start:number, end:number): TextSpan[] {
   if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start)throw new Error("選択時刻を確認してください。");
   const spans:TextSpan[]=[];

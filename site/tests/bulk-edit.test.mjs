@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildDocument,createEditorState,buildEditedCues,exportProjectJson,importProjectJson,exportCutJson,timelineCuts,getDeletedSpans} from '../src/lib/editor.ts';
+import {chapterExcerpt,buildDocument,createEditorState,buildEditedCues,exportProjectJson,importProjectJson,exportCutJson,timelineCuts,getDeletedSpans} from '../src/lib/editor.ts';
 import {resetHistory,pushHistory,undoHistory,redoHistory} from '../src/lib/editor-history.ts';
 import {buildMediaCutPlan} from '../src/lib/media-plan.ts';
 import {removedReviewCues} from '../src/lib/removed-review.ts';
@@ -45,6 +45,12 @@ test('chapter exclusions are reversible without losing fine edits and survive pr
   assert.equal(removedReviewCues(doc,s,14000).map(c=>c.text).join(''),'def');
   assert.deepEqual(getDeletedSpans(doc,{...restored,chapters:setExcluded(rows,new Set([5000]),false)}),getDeletedSpans(doc,fine));
 });
+test('a chapter split inside a cue shares neither text nor half of a Unicode character',()=>{
+  const cue={...doc.cues[0],text:'a😀b'};
+  assert.equal(chapterExcerpt(cue,{start:0,end:3000}),'a😀');
+  assert.equal(chapterExcerpt(cue,{start:3000,end:4500}),'b');
+});
+
 test('boundary operations protect the last kept chapter and avoid implicit cuts to new media',()=>{
   assert.throws(()=>splitChapter(rows,5000));
   assert.throws(()=>readChapters(rows,10000));

@@ -155,7 +155,8 @@ export function SilenceDialog(props: {
   </Modal>;
 }
 
-export function CutsDialog({ cuts, rangeCount, removedMs, tailNotice, automaticTail, mediaDuration, hasMedia, onSeek, onUpdate, onRestore, onDownload, onClose }: {
+export function CutsDialog({ chapters, cuts, rangeCount, removedMs, tailNotice, automaticTail, mediaDuration, hasMedia, onSeek, onUpdate, onRestore, onDownload, onClose }: {
+  chapters?: readonly (TimeRange & {name:string})[];
   cuts: readonly CutRecord[];
   rangeCount: number;
   removedMs: number;
@@ -174,13 +175,17 @@ export function CutsDialog({ cuts, rangeCount, removedMs, tailNotice, automaticT
     <button className="button primary" onClick={() => onDownload("json")}><ArrowDownToLine size={16}/>カット記録をJSONで保存</button>
   </>}>
     <div className="export-summary">
-      <div className="export-stat"><span>編集操作</span><strong>{cuts.length}<small>件</small></strong></div>
+      <div className="export-stat"><span>編集操作</span><strong>{cuts.length+(chapters?.length??0)}<small>件</small></strong></div>
       <div className="export-stat"><span>重複を統合した区間</span><strong>{rangeCount}<small>件</small></strong></div>
       <div className="export-stat"><span>削除する長さ</span><strong>{(removedMs / 1000).toFixed(2)}<small>秒</small></strong></div>
     </div>
     <div className="inline-notice">時刻はすべて元動画の先頭が基準です。単語・フィラーには単語時刻の候補を使い、未対応部分は推定します。動画で確認し、開始・終了を修正できます。時刻の修正はカット範囲に適用し、削除した文字の範囲は保持します。</div>
     <p className="form-help">{tailNotice}{mediaDuration === undefined && " JSONは終端指定を保存できます。CSVには元動画の長さが必要です。"}</p>
     <div className="cut-list">
+      {chapters?.map(c=><article key={c.start} className="cut-item"><strong>チャプター除外 · {c.name}</strong>
+        <p>{formatTime(c.start,true)} ～ {formatTime(c.end,true)}</p>
+        {hasMedia&&<button className="button secondary" onClick={()=>onSeek(c.start)}>開始位置へ</button>}
+      </article>)}
       {[...cuts].sort((a, b) => a.start - b.start).map(cut => <CutRow key={cut.id} cut={cut} canPlay={hasMedia} onSeek={onSeek} onUpdate={(start, end) => onUpdate(cut, start, end)} onRestore={() => onRestore(cut)}/>)}
       {automaticTail && <article className="cut-item automatic-tail-cut" aria-label="VTT終了後の自動カット">
         <div className="cut-item-heading"><span className="cut-kind">VTT終了後</span><span className="precision-badge cue">自動カット</span><span className="cut-duration">{formatSeconds(automaticTail.end - automaticTail.start)}</span></div>
@@ -188,7 +193,7 @@ export function CutsDialog({ cuts, rangeCount, removedMs, tailNotice, automaticT
         <p className="form-help">VTTに存在しない末尾を切り捨てます。動画の長さに合わせて自動更新します。</p>
         <button className="button ghost small" disabled={!hasMedia} onClick={() => onSeek(Math.max(0, automaticTail.start - 1000))}><Play size={13}/>カット位置を確認</button>
       </article>}
-      {!cuts.length && !automaticTail && <div className="empty-state"><Scissors size={30}/><h3>手動のカットはありません</h3><p>単語・行を削除すると、ここに開始時刻と終了時刻が記録されます。字幕のない末尾も標準では保持します。</p></div>}
+      {!cuts.length && !chapters?.length && !automaticTail && <div className="empty-state"><Scissors size={30}/><h3>手動のカットはありません</h3><p>単語・行を削除すると、ここに開始時刻と終了時刻が記録されます。字幕のない末尾も標準では保持します。</p></div>}
     </div>
   </Modal>;
 }
