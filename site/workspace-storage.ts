@@ -142,10 +142,10 @@ export function useWorkspaceStorageStatus(){
  return {problem,pending};
 }
 
-type Navigation={stage:1|2|3;view:'chat'|'vtt'|'compare'};
+type Navigation={stage:1|2|3|4;view:'chat'|'vtt'|'compare'};
 export function restoreNavigation():Navigation{
  try{const saved=JSON.parse(localStorage.getItem('tc-workspace-navigation')??'null');
-  if(saved&&[1,2,3].includes(saved.stage)&&['chat','vtt','compare'].includes(saved.view))return {stage:saved.stage,view:saved.stage===2?'compare':saved.view==='compare'?'chat':saved.view};
+  if(saved&&[1,2,3,4].includes(saved.stage)&&['chat','vtt','compare'].includes(saved.view))return {stage:saved.stage,view:saved.stage===2?'compare':saved.view==='compare'?'chat':saved.view};
  }catch{/* An invalid preference cannot prevent opening the app. */}
  return {stage:1,view:'chat'};
 }

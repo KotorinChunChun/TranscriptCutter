@@ -1,0 +1,277 @@
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {Download, FileText, ListChecks, MessageSquareText, Sparkles, Clock3} from 'lucide-react';
+import {clock, meetingFromVtt, meetingText, readMeeting, speakerStats, type Report, type Summary} from './src/lib/meeting';
+import {restoredWorkspace, useWorkspaceSave} from './workspace-storage';
+import './meeting.css';
+
+export type MeetingSource = {report: Report; media: File | null; local?: boolean};
+const tabs = ['会議のメモ','今後のタスク','カスタム要約','文字起こし'];
+const icons = [FileText, ListChecks, Sparkles, MessageSquareText];
+const colors = ['#137864','#4269c4','#ae5b1f','#8e54ad','#ad3b63','#397d9a','#636b33'];
+
+function download(name: string, text: string, type: string) {
+  const href = URL.createObjectURL(new Blob([text],{type}));
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 60000);
+}
+
+export function MeetingPane({active, incoming, onBusy}: {
+  active: boolean; incoming: MeetingSource | null; onBusy: (value:boolean) => void;
+}) {
+  const [source, setSource] = useState<MeetingSource | null>(() => {
+    const saved = restoredWorkspace<Report | null>('meeting');
+    return saved?.data ? {report:saved.data, media:saved.file} : null;
+  });
+  const [error,setError] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [revision,setRevision] = useState(0);
+  const loadId = useRef(0);
+  const [saved, setSaved] = useState(source);
+  const [localEdits,setLocalEdits] = useState(() => restoredWorkspace<Report>('meeting-local-summary')?.data ?? null);
+  useWorkspaceSave('meeting-local-summary',localEdits);
+  useWorkspaceSave('meeting', saved?.report ?? null, saved?.media ?? null);
+
+  function open(next: MeetingSource) {
+    setError('');
+    setSource(next);
+    if (!next.local) setSaved(next);
+    setRevision(n => n+1);
+  }
+  useEffect(() => {
+    if (incoming) {
+      loadId.current++;
+      if (location.hash === '#meeting') history.replaceState(null, '', location.pathname + location.search);
+      open(incoming);
+    }
+  }, [incoming]);
+  useEffect(() => {
+    if (location.hash !== '#meeting') return;
+    const id = ++loadId.current;
+    void fetch('/meeting/report', {headers:{'X-TC-Meeting':'1'}})
+      .then(async response => {
+        if (!response.ok) throw Error('起動時に指定した会議レポートを開けません。');
+        const report = readMeeting(await response.text());
+        if (loadId.current !== id) return;
+        const cached = restoredWorkspace<Report>('meeting-local-summary')?.data;
+        const sameMeeting = cached && cached.title === report.title && cached.duration === report.duration &&
+          JSON.stringify(cached.rows) === JSON.stringify(report.rows);
+        open({report: sameMeeting ? cached : report, media:null, local:true});
+      }).catch(e => {if (loadId.current === id) setError(String(e));});
+    return () => {loadId.current++;};
+  }, []);
+
+  async function drop(files: File[]) {
+    if (busy) return;
+    const id = ++loadId.current;
+    const input = files.find(f => /\.(json|vtt)$/i.test(f.name));
+    const media = files.find(f => /^(audio|video)\//.test(f.type) || /\.(mp4|m4a|webm|wav|mp3)$/i.test(f.name));
+    try {
+      if (input && input.size > 32*1024*1024) throw Error('字幕・会議データは32 MB以下で開いてください。');
+      let report = source?.report;
+      if (input) {
+        const text = await input.text();
+        report = /\.vtt$/i.test(input.name) ? meetingFromVtt(input.name,text) : readMeeting(text);
+      }
+      if (!report || (!input && !media)) throw Error('会議JSONまたはVTTと、再生する動画・音声をドロップしてください。');
+      if (id === loadId.current) {
+        if (location.hash === '#meeting') history.replaceState(null, '', location.pathname + location.search);
+        open({report,media:media ?? null});
+      }
+    } catch(e) {if (id === loadId.current) setError(String(e));}
+  }
+
+  return <section className="meeting" onDragOver={e => e.preventDefault()} onDrop={e => {
+    e.preventDefault(); e.stopPropagation(); void drop(Array.from(e.dataTransfer.files));
+  }}>
+    {error && <p role="alert">{error}</p>}
+    {source ? <Meeting key={revision} source={source} active={active}
+      onReport={report => {
+        const updated = {...source,report};
+        setSource(updated);
+        if (updated.local) setLocalEdits(report);
+        else setSaved(updated);
+      }}
+      onBusy={v => {setBusy(v); onBusy(v);}}/> :
+      <div className="meeting-empty"><MessageSquareText size={40}/><h2>会議レポート</h2>
+        <p>文字起こし完了後に「会議レポート」を選ぶか、VTT・会議JSONをここにドロップしてください。</p>
+        <p>動画・音声も一緒に開くと、発言時刻から再生できます。</p>
+      </div>}
+  </section>;
+}
+
+function Meeting({source, active, onReport, onBusy}: {
+  source: MeetingSource; active:boolean; onReport:(report:Report)=>void; onBusy:(value:boolean)=>void;
+}) {
+  const {report,media,local} = source;
+  const {rows,summary} = report;
+  const player = useRef<HTMLVideoElement>(null);
+  const [url,setUrl] = useState('');
+  const [duration,setDuration] = useState(report.duration);
+  const [time,setTime] = useState(0);
+  const [tab,setTab] = useState(0);
+  const [query,setQuery] = useState('');
+  const [instruction,setInstruction] = useState(report.instruction);
+  const [progress,setProgress] = useState('');
+  const [error,setError] = useState('');
+  const [focus,setFocus] = useState<number|null>(null);
+  const [session] = useState(() => crypto.randomUUID());
+  const controller = useRef<AbortController|null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const stats = useMemo(() => speakerStats(rows),[rows]);
+  const title = report.title.replace(/\.(mp4|m4a|wav|webm|mp3|vtt|mov|mkv|ogg)$/i,'');
+  useEffect(() => {
+    const href = media ? URL.createObjectURL(media) : local ? '/meeting/media' : '';
+    setUrl(href);
+    return () => {if (media) URL.revokeObjectURL(href);};
+  }, [media,local]);
+  useEffect(() => {if (!active) player.current?.pause();},[active]);
+  useEffect(() => () => controller.current?.abort(),[]);
+  useEffect(() => {
+    if (tab === 3 && focus !== null) {
+      list.current?.querySelector(`[data-row="${focus}"]`)?.scrollIntoView({block:'center'});
+    } else list.current?.scrollTo(0,0);
+  },[tab,focus]);
+
+  function seek(at: number) {
+    setTime(at);
+    if (player.current) {
+      player.current.currentTime = at;
+      void player.current.play().catch(() => setError('再生ボタンから再生してください。'));
+    }
+  }
+  function jump(index:number) {
+    seek(rows[index].start);
+    setFocus(index);
+    setQuery('');
+    setTab(3);
+    if (focus === index) list.current?.querySelector(`[data-row="${index}"]`)?.scrollIntoView({block:'center'});
+  }
+  async function generate() {
+    if (controller.current) return;
+    const abort = new AbortController();
+    controller.current = abort;
+    setProgress('Codexに接続中');
+    setError('');
+    onBusy(true);
+    const headers = {'X-TC-Client':session,'Content-Type':'application/json'};
+    let id = '';
+    try {
+      const response = await fetch('/ai/jobs',{method:'POST',headers,body:JSON.stringify({
+        kind:'meeting', instruction, rows: rows.map(({speaker,text}) => ({speaker,text}))
+      })});
+      let job = await response.json();
+      if (!response.ok) throw Error(job.error || '要約を開始できませんでした。');
+      id = job.id;
+      while (job.status === 'running') {
+        abort.signal.throwIfAborted();
+        setProgress(job.message);
+        await new Promise(resolve => setTimeout(resolve,1500));
+        const update = await fetch('/ai/jobs/'+id,{headers,signal:abort.signal});
+        job = await update.json();
+        if (!update.ok) throw Error(job.error || '進捗を取得できませんでした。');
+      }
+      abort.signal.throwIfAborted();
+      if (job.status !== 'complete') throw Error(job.error || job.message);
+      const updated = {...report, instruction:instruction.trim(), summary:job.result as Summary};
+
+      onReport(updated);
+      setTab(instruction.trim() ? 2 : 0);
+    } catch(e) {
+      if (!abort.signal.aborted) setError(String(e));
+      if (id) void fetch('/ai/jobs/'+id+'/cancel',{method:'POST',headers}).catch(()=>{});
+    } finally {
+      controller.current = null;
+      setProgress('');
+      onBusy(false);
+    }
+  }
+
+  const stamp = (i:number) => <button className="meeting-stamp" onClick={() => jump(i)}>
+    <Clock3 size={16}/>{clock(rows[i].start)}</button>;
+  const mapped = useMemo(() => rows.map((row,index) => ({row,index})),[rows]);
+  const filtered = useMemo(() => mapped.filter(({row}) => (row.speaker+' '+row.text).toLowerCase().includes(query.toLowerCase())),[mapped,query]);
+  const notes = tab === 0 ? summary?.notes : summary?.custom;
+  const transcript = useMemo(() => tab !== 3 ? null : filtered.map(({row,index}) =>
+    <article key={index} data-row={index}>
+      <strong>{row.speaker}</strong> <button className="meeting-stamp" onClick={()=>seek(row.start)}>{clock(row.start)}</button>
+      <p>{row.text}</p>
+    </article>),[filtered,tab]);
+  useEffect(() => {
+    if (tab !== 3 || !list.current) return;
+    const elements = list.current.querySelectorAll<HTMLElement>('[data-row]');
+    for (const element of elements) {
+      const row = rows[Number(element.dataset.row)];
+      element.classList.toggle('playing', time >= row.start && time < row.end);
+    }
+  },[tab,time,filtered,rows]);
+
+  return <>
+    <header className="meeting-head">
+      <h2 title={report.title}>{title}</h2>
+      <span>{clock(duration)} · 話者別 {stats.speakers.length}行 · 字幕 {rows.length}件</span>
+      <button onClick={()=>download(title+'.md',meetingText(report),'text/markdown;charset=utf-8')}><Download size={17}/>レポート</button>
+      <button onClick={()=>download(title+'.meeting.json',JSON.stringify(report),'application/json')}><Download size={17}/>再開用JSON</button>
+    </header>
+    <div className="meeting-layout">
+      <div className="meeting-left">
+        {url ? <video ref={player} src={url} controls playsInline preload="metadata"
+          onError={()=>setError('このメディアを再生できません。動画または音声をドロップしてください。')}
+          onLoadedMetadata={e => {if (Number.isFinite(e.currentTarget.duration)) setDuration(Math.max(report.duration,e.currentTarget.duration));}}
+          onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/> :
+          <div className="meeting-media">動画または音声をドロップして再生</div>}
+        <div className="meeting-tracks">
+          <div className="meeting-caption"><strong>話者別タイムライン</strong><span>{clock(time)} / {clock(duration)}</span></div>
+          <input aria-label="再生位置" type="range" min={0} max={duration} step={0.1} value={time} onChange={e=>seek(Number(e.target.value))}/>
+          {stats.speakers.map((s,i)=><div key={s.name} className="meeting-speaker">
+            <div><i style={{background:colors[i%colors.length]}}/><strong>{s.name}</strong>
+              <span>{clock(s.seconds)}</span><b>{s.percent.toFixed(1)}%</b></div>
+            <button className="meeting-lane" aria-label={s.name+'の発言位置'} onClick={e=>{
+              const box=e.currentTarget.getBoundingClientRect();
+              const at=e.detail ? (e.clientX-box.left)/box.width*duration : time;
+              const next=s.ranges.find(r=>r.end>at) ?? s.ranges[0];
+              seek(next.start);
+            }}>
+              {s.ranges.map(r=><span key={r.start} style={{background:colors[i%colors.length],left:r.start/duration*100+'%',width:(r.end-r.start)/duration*100+'%'}}/>)}
+              <i style={{left:time/duration*100+'%'}}/>
+            </button>
+          </div>)}
+          <p>延べ発言時間 {clock(stats.total)} に対する割合。同時発話は各話者に計上します。
+            {stats.estimated>0 && ` ${stats.estimated}件は字幕時刻から推定。`}</p>
+        </div>
+      </div>
+      <div className="meeting-right">
+        <div className="meeting-tabs">{tabs.map((name,i)=>{
+          const Icon=icons[i];
+          return <button key={name} aria-pressed={tab===i} onClick={()=>setTab(i)}><Icon size={17}/>{name}</button>;
+        })}</div>
+        {tab===3 && <input type="search" placeholder="発言・話者を検索" aria-label="発言・話者を検索" value={query} onChange={e=>setQuery(e.target.value)}/>}
+        <div className="meeting-list" ref={list}>
+          {tab!==3 && !summary && <p>「要約を作成」で会議のメモと今後のタスクをまとめます。</p>}
+          {tab===2 && summary && <p>{report.instruction || '下の欄に要約の指示を入力してください。'}</p>}
+          {(tab===0 || tab===2) && notes?.map((note,i)=><article key={i}>
+            <h3>{note.title}</h3><p>{note.detail}</p>{stamp(note.source)}
+          </article>)}
+          {tab===2 && report.instruction && !notes?.length && <p>指示に該当する発言は見つかりませんでした。</p>}
+          {tab===1 && summary && !summary.tasks.length && <p>明示されたタスクはありません。</p>}
+          {tab===1 && summary?.tasks.map((task,i)=><article key={i}>
+            <h3>{task.title}</h3><p>担当　{task.owner || '未定'}　期限　{task.due || '未定'}</p>{stamp(task.source)}
+          </article>)}
+          {tab===3 && !filtered.length && <p>該当する発言はありません。</p>}
+          {tab===3 && transcript}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {tab!==3 && <div className="meeting-compose">
+          <textarea rows={2} maxLength={2000} value={instruction} disabled={!!progress}
+            aria-label="追加の要約指示" placeholder="追加の要約指示（任意）　例：決定事項と保留事項に分けて" onChange={e=>setInstruction(e.target.value)}/>
+          <div><span role="status">{progress || '文字起こし本文と指示をCodexに送信します。'}</span>
+            {progress ? <button onClick={()=>controller.current?.abort()}>中止</button> :
+              <button className="meeting-generate" onClick={generate}><Sparkles size={18}/>{summary?'要約を更新':'要約を作成'}</button>}
+          </div>
+        </div>}
+      </div>
+    </div>
+  </>;
+}

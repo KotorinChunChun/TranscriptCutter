@@ -1,3 +1,4 @@
+import {serveMeeting} from './serve-meeting.mjs';
 import {createServer} from 'node:http';
 import http from 'node:http';
 import https from 'node:https';
@@ -33,6 +34,11 @@ export function createWebServer({directory=fileURLToPath(new URL('../dist-web/',
   if(!hosts.includes(host)||network?.lan&&!lanPeer(req.socket.remoteAddress)||req.headers.origin&&req.headers.origin!==`${scheme}://${host}`){res.writeHead(403).end('接続元を確認してください。');return;}
   const url=new URL(req.url,`http://${host}`);
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Cache-Control','no-store');
+  if(url.pathname.startsWith('/meeting/')){
+   if(network?.lan||!localPeer(req.socket.remoteAddress)){res.writeHead(403).end();return;}
+   const env=codexEnv??process.env;
+   return serveMeeting(req,res,url.pathname,env.TC_MEETING_FILE,env.TC_MEETING_MEDIA);
+  }
   if(await separation.handle(req,res))return;
   if(url.pathname.startsWith('/ai/')){
    try{
