@@ -1,7 +1,7 @@
 import {ALL_FORMATS,BlobSource,CanvasSink,Input} from 'mediabunny';
-import {badgeDetector,sameBadge,sampleWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
+import {badgeDetector,matchBadge,sampleWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
 
-type Label={name?:string;id:number;image:string;at:number;seconds:number;count:number};
+type Label={name?:string;samples?:string[];id:number;image:string;at:number;seconds:number;count:number};
 export type Scan={ocrFailed?:boolean;labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
 export type ScanProgress={ocr?:boolean;done:number;total:number;time:number};
 
@@ -29,7 +29,7 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
     const video=await input.getPrimaryVideoTrack();
     if(!video||!await video.canDecode())throw Error('このブラウザーで映像を解析できません。動画の形式を確認してください。');
     const sourceWidth=await video.getDisplayWidth(),sourceHeight=await video.getDisplayHeight();
-    const scale=Math.min(1,1280/sourceWidth,1080/sourceHeight);
+    const scale=Math.min(1,3840/sourceWidth,2160/sourceHeight);
     const width=Math.round(sourceWidth*scale),height=Math.round(sourceHeight*scale);
     const sink=new CanvasSink(video,{width,height,fit:'fill',poolSize:2});
     const canvas=document.createElement('canvas');
@@ -49,17 +49,24 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
         if(found.length>1)ambiguous++;
         if(found.length===1) {
           const badge=found[0];
-          let group=groups.find(g=>sameBadge(g.badge,badge));
-          if(!group) {
-            if(groups.length>=400)throw Error('候補が多すぎます。解析時間を短くするか、点灯色を変更してください。');
-            group={badge,id:groups.length,image:thumbnail(image,badge),at:samples[done-1],seconds:0,count:0};
-            groups.push(group);
+          const match=matchBadge(groups,badge);
+          if(match==='ambiguous')ambiguous++;
+          else {
+            let group=match==='new'?undefined:groups[match];
+            if(!group) {
+              if(groups.length>=400)throw Error('候補が多すぎます。解析時間を短くするか、点灯色を変更してください。');
+              group={badge,id:groups.length,image:thumbnail(image,badge),at:samples[done-1],seconds:0,count:0};
+              groups.push(group);
+            }
+            // Retain the first, second and a later independent observation, not every frame.
+            if(group.count===1)group.samples=[thumbnail(image,badge)];
+            if(group.count>=2&&(group.count&(group.count-1))===0)group.samples![1]=thumbnail(image,badge);
+            group.seconds+=win.end-win.start;
+            group.count++;
+            const previous=lights.at(-1);
+            if(previous?.id===group.id&&previous.end===win.start)previous.end=win.end;
+            else lights.push({...win,id:group.id});
           }
-          group.seconds+=win.end-win.start;
-          group.count++;
-          const previous=lights.at(-1);
-          if(previous?.id===group.id&&previous.end===win.start)previous.end=win.end;
-          else lights.push({...win,id:group.id});
         }
       }
       if(performance.now()-last>=160||done===windows.length) {

@@ -1,7 +1,8 @@
 import {useRef,useState,type RefObject} from 'react';
 import type {MeetingSource} from './meeting';
 import {readMediaBlob,progressLabel,type TransferProgress} from './src/lib/meeting-progress';
-import {confirmAction,fileKey} from './browser';
+import {confirmAction} from './browser';
+import {sameMedia} from './media-identity';
 import {meetingFromVtt,meetingVtt,type Report} from './src/lib/meeting';
 import {download} from './meeting-export';
 import {linkMeeting,matchesMovie,newEditing,syncVoices,type EditorBridge,type Movie,type MeetingProject} from './src/lib/meeting-project';
@@ -158,6 +159,13 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     if(recognitionBusy){show(1);return;}
     void run(async signal=>{
       const slots=['server-recognition','browser-recognition'].map(k=>restoredWorkspace<{job?:unknown}>(k));
+      async function alreadyLoaded(file:File) {
+        if(slots.some(s=>!s?.file||s.file.size!==file.size))return false;
+        reportStage('動画の内容を照合中');
+        for(const slot of slots)if(!await sameMedia(slot?.file,file,signal))return false;
+        signal.throwIfAborted();
+        return true;
+      }
       const occupied=slots.some(s=>s?.file||s?.data.job);
       let input=requested??source;
       if(!requested&&fromEdit) {
@@ -165,7 +173,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
         if(data?.caption)input={report:meetingFromVtt(data.media?.name??data.caption.name,await data.caption.text()),media:data.media};
         else if(data?.media) {
           const movie=data.media;
-          const present=slots.every(s=>s?.file&&fileKey(s.file)===fileKey(movie));
+          const present=await alreadyLoaded(movie);
           if(!present&&(!occupied||await confirmAction('文字起こし画面の動画と認識結果を切り替えますか？')))recognize(movie);
           setShared(null);show(1);return;
         }
@@ -173,7 +181,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
       if(!input){setShared(null);show(1);return;}
       const current=input;
       const file=current.media??(editorRef.current&&connected(current,editorRef.current)?editorRef.current.file:null);
-      const present=!!file&&slots.every(s=>s?.file&&fileKey(s.file)===fileKey(file));
+      const present=!!file&&await alreadyLoaded(file);
       let loaded=present?file:null;
       if(movie(current)&&!present&&(requested||!occupied)) {
         if(occupied&&!await confirmAction('文字起こし画面の動画と認識結果を切り替えますか？'))return;

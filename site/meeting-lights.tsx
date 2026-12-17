@@ -35,7 +35,7 @@ export function useRecordingSpeakers(file:File|null,player:RefObject<HTMLMediaEl
   },[file]);
   useEffect(()=>{if(!active)setEditing(null);},[active]);
   const saved=useMemo(()=>current?{enabled:current.enabled,scan:{...current.scan,
-    labels:current.scan.labels.map(label=>({...label,image:''}))}}:undefined,[current]);
+    labels:current.scan.labels.map(label=>({...label,image:'',samples:undefined}))}}:undefined,[current]);
   function loaded() {
     const v=player.current;
     setVideo(file&&v instanceof HTMLVideoElement&&v.videoWidth>0&&Number.isFinite(v.duration)&&v.duration>0
@@ -138,7 +138,7 @@ function LightDialog({file,duration,position,close,apply,cached}:{
             <span className="ml-image">{label.image?<img alt={'名札候補 '+(i+1)} src={label.image}/>:'名札候補 '+(i+1)}</span>
             <span>初回 {clock(label.at)}<br/>点灯 {label.seconds.toFixed(1)}秒</span>
             <div className="ml-bind">
-              <input aria-label={'名札'+(i+1)+'の話者名・会場名'} placeholder="話者名・会場名" maxLength={100}
+              <input aria-label={'名札'+(i+1)+'の話者名・会場名'} placeholder="要確認　話者名・会場名" maxLength={100}
                 value={names.get(label.id)??''} onChange={e=>setNames(new Map(names).set(label.id,e.target.value))}/>
             </div>
           </div>)}

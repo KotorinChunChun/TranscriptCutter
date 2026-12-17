@@ -38,37 +38,78 @@ export function badgeDetector(width:number,height:number,tint:Tint) {
       }
       const w=right-x+1,h=bottom-y+1;
       if(h<8||h>Math.max(28,height*.085)||w<h*1.3||w>width*.55||size<w*h*.48)continue;
-      const mask=new Uint8Array(80*12);
-      let ink=0,white=0;
-      for(let dy=0;dy<h;dy++)for(let dx=0;dx<w;dx++){
-        const p=((y+dy)*width+x+dx)*4;
-        const low=Math.min(data[p],data[p+1],data[p+2]);
-        if(low<156||Math.max(data[p],data[p+1],data[p+2])-low>72)continue;
-        white++;
-        const k=Math.floor(dy*12/h)*80+Math.floor(dx*80/w);
-        if(!mask[k]){mask[k]=1;ink++;}
-      }
-      if(white>=Math.max(6,w*h*.018)&&white<w*h*.48)badges.push({x,y,w,h,mask,ink});
+      if(!plausibleBadge(w,h,height))continue;
+      const badge=lettering(data,width,x,y,w,h);
+      if(hasText(badge))badges.push(badge);
     }
     return badges;
   };
 }
 
-// Compare only the lettering within the coloured rectangle. A tile may move within the grid.
-export function sameBadge(a:Badge,b:Badge) {
-  if(Math.abs(a.w-b.w)>Math.max(3,a.w*.055)||Math.abs(a.h-b.h)>2)return false;
-  if(Math.abs(a.ink-b.ink)>Math.max(a.ink,b.ink)*.38)return false;
-  let best=0;
-  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++) {
-    let common=0;
-    for(let y=Math.max(0,-dy);y<Math.min(12,12-dy);y++) {
-      for(let x=Math.max(0,-dx);x<Math.min(80,80-dx);x++) {
-        if(a.mask[y*80+x]&&b.mask[(y+dy)*80+x+dx])common++;
-      }
+// Small coloured decorations and very thin lines cause false simultaneous lights.
+export function plausibleBadge(w:number,h:number,frameHeight:number) {
+  return h>=Math.max(8,frameHeight*.013)&&w>=h*1.8&&w<=h*16;
+}
+
+export function hasText({white,inner,w,h}:{white:number;inner:number;w:number;h:number}) {
+  return white>=Math.max(6,w*h*.018)&&white<w*h*.48&&inner>=white*.65;
+}
+
+// Preserve the brightness of each glyph at source resolution. Different names
+// of similar length can have almost identical downsampled binary masks.
+export function lettering(data:Uint8ClampedArray,stride:number,x:number,y:number,w:number,h:number) {
+  const mask=new Uint8Array(w*h);
+  let ink=0,white=0,inner=0;
+  for(let dy=0;dy<h;dy++)for(let dx=0;dx<w;dx++){
+    const p=((y+dy)*stride+x+dx)*4;
+    const low=Math.min(data[p],data[p+1],data[p+2]);
+    if(low>=156&&Math.max(data[p],data[p+1],data[p+2])-low<=72){
+      white++;
+      if(dx>=2&&dx<w-2&&dy>=2&&dy<h-2)inner++;
     }
-    best=Math.max(best,common);
+    const v=Math.max(0,low-130);
+    mask[dy*w+dx]=v;
+    ink+=v*v;
   }
-  return 2*best>=.78*(a.ink+b.ink);
+  return {x,y,w,h,mask,ink:Math.sqrt(ink),white,inner};
+}
+
+export function badgeScore(a:Badge,b:Badge) {
+  if(!a.ink||!b.ink||Math.abs(a.w-b.w)>Math.max(3,a.w*.055)||Math.abs(a.h-b.h)>2)return 0;
+  let best=0;
+  for(const dy of [0,-1,1])for(const dx of [0,-1,1,-2,2]) {
+    let dot=0;
+    const right=Math.min(a.w,b.w-dx),bottom=Math.min(a.h,b.h-dy);
+    for(let y=Math.max(0,-dy);y<bottom;y++){
+      const src=y*a.w,dst=(y+dy)*b.w+dx;
+      for(let x=Math.max(0,-dx);x<right;x++)dot+=a.mask[src+x]*b.mask[dst+x];
+    }
+    best=Math.max(best,dot/(a.ink*b.ink));
+    if(best>.9999)break;
+  }
+  return best;
+}
+
+export function sameBadge(a:Badge,b:Badge) {
+  return badgeScore(a,b)>=.90;
+}
+
+export function matchBadge(groups:readonly {badge:Badge}[],badge:Badge) {
+  let id=-1,top=0,next=0;
+  for(let i=0;i<groups.length;i++){
+    const score=badgeScore(groups[i].badge,badge);
+    if(score>top){next=top;top=score;id=i;}
+    else next=Math.max(next,score);
+  }
+  if(top<.90)return 'new';
+  return top-next<.025?'ambiguous':id;
+}
+
+// Require the same reading on distinct frames. A competing reading is
+// never resolved by taking a majority of resizes of a single frame.
+export function confirmedName(frames:readonly string[]) {
+  const votes=frames.filter(Boolean);
+  return votes.length>=2&&new Set(votes).size===1?votes[0]:'';
 }
 
 // Skip gaps without captions, and sample each overlapping time window only once.
@@ -152,11 +193,33 @@ export function assignLights(report:Report,lights:readonly Light[],names:Readonl
 // Keep uncertain reads out of both automatic assignment and cached suggestions.
 export function badgeName(text:string,confidence:number) {
   if(!Number.isFinite(confidence)||confidence<70)return '';
-  const name=text.trim().replace(/ +/g,' ').replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu,'$1');
+  const name=text.trim().replace(/ +/g,' ').replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu,'$1')
+    .replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]) (?=\d)/gu,'$1')
+    .replace(/(\d) (?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu,'$1');
   if(name.length>100||!/\p{L}/u.test(name)||/[^\p{L}\p{M}\p{N} 　・ー々.＿_()（）'’\-]/u.test(name))return '';
   return name;
 }
 
 export function agreedName(readings:readonly string[]) {
   return readings.find((name,i)=>name&&readings.indexOf(name)!==i)??'';
+}
+
+// Deterministic bilinear scaling keeps the same small strokes across canvas implementations.
+export function badgeRaster(src:Uint8ClampedArray,w:number,h:number,height:number) {
+  const scale=Math.min(8,Math.max(1,height/h));
+  const width=Math.floor(w*scale)+32,rows=Math.floor(h*scale)+32;
+  const data=new Uint8ClampedArray(width*rows*4).fill(255);
+  function light(x:number,y:number) {
+    const i=(Math.max(0,Math.min(h-1,y))*w+Math.max(0,Math.min(w-1,x)))*4;
+    return src[i]*.3+src[i+1]*.6+src[i+2]*.1;
+  }
+  for(let y=0;y<rows-32;y++)for(let x=0;x<width-32;x++){
+    const u=(x+.5)/scale-.5,v=(y+.5)/scale-.5,left=Math.floor(u),top=Math.floor(v);
+    const a=u-left,b=v-top;
+    const value=(1-b)*((1-a)*light(left,top)+a*light(left+1,top))
+      +b*((1-a)*light(left,top+1)+a*light(left+1,top+1));
+    const p=((y+16)*width+x+16)*4;
+    data[p]=data[p+1]=data[p+2]=(225-value)*2.5;
+  }
+  return {width,height:rows,data};
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {segmentsToVtt} from '../segments-vtt.ts';
-import {prioritizeSpeakers,agreedName,badgeName,badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
+import {badgeRaster,hasText,confirmedName,matchBadge,prioritizeSpeakers,agreedName,badgeName,badgeDetector,sameBadge,sampleWindows,assignLights} from '../src/lib/meeting-lights.ts';
 import {meetingFromSegments,readMeeting,speakerStats,transcriptText,reportContent} from '../src/lib/meeting.ts';
 
 const scan=badgeDetector(320,180,'blue');
@@ -57,6 +57,7 @@ test('sampling respects the media boundary, skips gaps and avoids duplicate vote
 
 test('automatic badge names normalize Japanese lettering and reject uncertain or unsafe text',()=>{
   assert.equal(badgeName(' 第 一 会 議 室\n',88),'第一会議室');
+  assert.equal(badgeName('第 2 会議室',90),'第2会議室');
   assert.equal(badgeName('Room  A',85),'Room A');
   assert.equal(badgeName('司会',69),'');
   assert.equal(badgeName('会場',NaN),'');
@@ -102,4 +103,21 @@ test('preflight respects range edges, unknown labels and the 60 percent threshol
   assert.equal(prioritizeSpeakers(rows,prior)[0].speaker,'司会');
   for(const change of [{range:{start:1,end:5}},{labels:[]},{lights:[{id:0,start:1,end:3.99}]}])
     assert.equal(prioritizeSpeakers(rows,{...prior,...change})[0],rows[0]);
+});
+
+test('ambiguous shapes and conflicting independent name readings keep the acoustic speaker',()=>{
+ const [badge]=scan(frame([[12,16,'A']]));
+ assert.equal(matchBadge([{badge}],badge),0);
+ assert.equal(matchBadge([{badge},{badge}],badge),'ambiguous');
+ assert.equal(confirmedName(['甲','甲','乙']),'');
+ assert.equal(confirmedName(['甲','甲','']),'甲');
+ assert.equal(confirmedName(['甲']),'');
+});
+
+test('coloured borders do not count as lettering and normalized OCR frames have white margins',()=>{
+  assert.equal(hasText({w:120,h:32,white:90,inner:12}),false);
+  const {data,width,height}=badgeRaster(new Uint8ClampedArray(4*20*10).fill(255),20,10,40);
+  assert.deepEqual([width,height],[112,72]);
+  assert.equal(data[0],255);
+  assert.equal(data[(width*16+16)*4],0);
 });

@@ -7,7 +7,7 @@ import {restoredWorkspace,useWorkspaceSave,speechSessionClientId} from './worksp
 import type {RangeSelection} from './recognition-range';
 import {createPortal} from 'react-dom';
 import {fileKey,confirmAction} from './browser';
-import {hashMedia,matchesSource,sourceIdentity} from './media-identity';
+import {sameMedia,hashMedia,matchesSource,sourceIdentity} from './media-identity';
 import {loadSpeechPreferences,saveSpeechPreferences,processingChoice,speakerModes,modelsForSpeakerMode} from './speech-preferences';
 import {SpeechClient,needsBearerKey,canConfigureConnection,type Job,type Model,type Segment} from './speech-client';
 import {modelReferenceSpeed} from './model-reference-speed';
@@ -36,16 +36,30 @@ export type RecognitionProps={shared?:{report:Report;media:File|null;load?:()=>v
 function SharedCaptions({shared,busy,file,prior}:Pick<RecognitionProps,'shared'>&{
  file:File|null;prior:SpeakerPrior|null;busy:boolean;
 }) {
+ const media=shared?.media;
+ const [verified,setVerified]=useState<{media:File;file:File;match:boolean;failed?:boolean}|null>(null);
+ const compare=!!(prior&&media&&file&&media!==file);
+ useEffect(()=>{
+   if(!compare||!media||!file)return;
+   const abort=new AbortController();
+   void sameMedia(media,file,abort.signal).then(match=>{
+     if(!abort.signal.aborted)setVerified({media,file,match});
+   }).catch(()=>{if(!abort.signal.aborted)setVerified({media,file,match:false,failed:true});});
+   return ()=>abort.abort();
+ },[compare,media,file]);
+ const result=verified&&verified.media===media&&verified.file===file?verified:null;
  const report=useMemo(()=>{
-   if(!shared||!file||shared.media!==file||!prior)return shared?.report;
+   if(!shared||!file||!media||!prior||(compare&&!result?.match))return shared?.report;
    const names=new Map(prior.labels.map(label=>[label.id,label.name??'']));
    return assignLights(shared.report,prior.lights,names,prior.range).next;
- },[shared,file,prior]);
+ },[shared,file,prior,media,compare,result]);
  if(!shared||!report)return null;
  return <details className="setup-card meeting-shared">
   <summary>共有字幕　{report.title}（{report.rows.length}件）{report!==shared.report?'・名札優先':''}</summary>
   {shared.load&&<button className="button secondary" disabled={busy} onClick={shared.load}>この動画を使用</button>}
-  <button className="button secondary" onClick={()=>shared.download(report)}>VTTを保存</button>
+  {compare&&!result&&<span role="status">動画を照合中</span>}
+  {compare&&result&&!result.match&&<span role="status">{result.failed?'照合できません':'別の動画です'}。元の共有字幕を使用します。</span>}
+  <button className="button secondary" disabled={compare&&!result} onClick={()=>shared.download(report)}>VTTを保存</button>
   <div>{report.rows.map((row,i)=><p key={i}><b>{row.speaker}</b>　{row.text}</p>)}</div>
  </details>;
 }
@@ -71,6 +85,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  const resultList=useRef<HTMLDivElement>(null),player=useRef<HTMLMediaElement>(null),pendingCancel=useRef(false),owned=useRef(new Set<string>()),jobFile=useRef(''),uploadStarted=useRef(0);
  const [file,setFile]=useState<File|null>(restored?.file??null),[url,setUrl]=useState(()=>restored?.file?URL.createObjectURL(restored.file):''),[models,setModels]=useState<Model[]>([]),[modelId,setModelId]=useState(''),[device,setDevice]=useState('auto'),[speakerMode,setSpeakerMode]=useState('none'),[connected,setConnected]=useState(false),[message,setMessage]=useState('接続中'),[error,setError]=useState('');
  const range=useRecognitionRange(file,restored?.data.range);
+ const [comparing,setComparing]=useState(false);
  const [mediaHash,setMediaHash]=useState(''),[hashing,setHashing]=useState(false),[hashProgress,setHashProgress]=useState(0),[confirmedSource,setConfirmedSource]=useState<{id:string;hash:string}|null>(null);
  const uploadedHashes=useRef(new Map<string,string>());
  const historyEpoch=useRef(0);
@@ -88,7 +103,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  const connectionError=(e:unknown)=>{const required=needsBearerKey(e);setConnected(false);setKeyRequired(required);if(required)setAuthMode('bearer');setShowConnection(true);setSetupStep(1);setError(String(e));};
  const [updatedAt,setUpdatedAt]=useState(0),[pollError,setPollError]=useState(''),[clock,setClock]=useState(Date.now()),[page,setPage]=useState(0),[follow,setFollow]=useState(true);
  const choices=modelsForSpeakerMode(models,speakerMode),modes=speakerModes(models),diarize=speakerMode!=='none';
- const model=choices.find(m=>m.id===modelId),busy=upload||isActiveJob(job),position=recognitionProgress(job);
+ const model=choices.find(m=>m.id===modelId),busy=comparing||upload||isActiveJob(job),position=recognitionProgress(job);
  const rangeSeek=useMediaRangeSeek(file,player,range,busy);
  const [managementProxy,setManagementProxy]=useState<string|null>(null);
  const [healthError,setHealthError]=useState(''),[serverHealth,setServerHealth]=useState<ServerHealth>({});
@@ -115,11 +130,29 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  useEffect(()=>{if(!active)player.current?.pause();},[active]);
  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
  useEffect(()=>{setMediaHash('');setConfirmedSource(null);if(!file){setHashing(false);return;}const abort=new AbortController();setHashing(true);setHashProgress(0);const finish=beginMetric('media-identity',{fileName:file.name});void hashMedia(file,abort.signal,setHashProgress).then(hash=>{if(!abort.signal.aborted){setMediaHash(hash);finish();}}).catch(e=>{finish(abort.signal.aborted?'cancelled':'error');if(!abort.signal.aborted)setError('元動画を照合できません。ファイルを再ドロップしてください。'+String(e));}).finally(()=>{if(!abort.signal.aborted)setHashing(false);});return()=>abort.abort();},[file]);
- const load=(f:File)=>{if(busy)return;if(!isRecognitionMediaName(f.name)){setError('動画・音声を選択してください。');return;}setFile(f);setUrl(URL.createObjectURL(f));setSetupStep(3);setError('');setConfirmedSource(null);};
+ const pendingMedia=useRef<AbortController|null>(null);
+ useEffect(()=>()=>pendingMedia.current?.abort(),[]);
+ const load=async(f:File,incoming=false)=>{
+   if(busy)return;if(!isRecognitionMediaName(f.name)){setError('動画・音声を選択してください。');return;}
+   pendingMedia.current?.abort();
+   const abort=new AbortController();
+   pendingMedia.current=abort;
+   setError('');
+   try {
+     if(file&&file!==f)setComparing(true);
+     if(!await sameMedia(file,f,abort.signal)){
+       abort.signal.throwIfAborted();
+       if(incoming)clearJob();
+       setMediaHash('');setConfirmedSource(null);setFile(f);setUrl(URL.createObjectURL(f));
+     }
+     setSetupStep(3);
+   } catch{if(!abort.signal.aborted)setError('動画の内容を照合できません。');}
+   finally{if(!abort.signal.aborted)setComparing(false);}
+ };
  const refresh=async(reset=false)=>{try{const result=await reader.refresh(reset);if(!result)return;setJob(result.job);setSegments(result.segments);setUpdatedAt(result.updatedAt);setPollError('');}catch(e){if(needsBearerKey(e))connectionError(e);setPollError(`更新できませんでした。取得済み字幕は保持しています。${String(e)}`);}};
  useEffect(()=>{if(!connected||!isActiveJob(job))return;const timer=setInterval(()=>void refresh(),1500);return()=>clearInterval(timer);},[connected,job?.id,job?.status]);
- const recognize=async()=>{if(!file||!model||!mediaHash||!workflow.canStart||connecting)return;setError('');let bounds;try{bounds=range.request();}catch(e){setError(String(e));return;}const {from,to}=bounds;setSetupStep(4);setUpload(true);setProgress(0);setFollow(true);pendingCancel.current=false;uploadStarted.current=Date.now();setMessage('送信中');const finish=beginMetric('upload',{fileName:file.name,engine:model.x_meeting.engineId,modelId:model.x_meeting.modelId});try{const fresh=await client.connect(applyHealth);setModels(fresh.models);const current=fresh.models.find(m=>m.id===model.id);if(!serverAcceptsJobs(fresh.health)||!current||!current.x_meeting.processingMethods.some(m=>m.id===device)||diarize&&!effectiveDiarization(true,current))throw Error('サーバーまたは選択したモデルが準備中です。準備状況を確認してください。');clearJob();const value=await client.upload(file,current,device,effectiveDiarization(diarize,model),from,to,setProgress);finish('complete',{jobId:value.job.id});jobFile.current=fileKey(file);uploadedHashes.current.set(value.job.id,mediaHash);owned.current.add(value.job.id);reader.select(value.job.id);setJob(value.job);setMessage('認識を受け付けました。');if(pendingCancel.current){const stopped=await client.request(`/api/jobs/${value.job.id}/cancel`,{});setJob(stopped.job);}await refresh();await history();}catch(e){finish('error');setError(String(e));}finally{setUpload(false);}};
- useEffect(()=>{if(incomingMedia){player.current?.pause();clearJob();load(incomingMedia);}},[incomingMedia]);
+ const recognize=async()=>{if(comparing||!file||!model||!mediaHash||!workflow.canStart||connecting)return;setError('');let bounds;try{bounds=range.request();}catch(e){setError(String(e));return;}const {from,to}=bounds;setSetupStep(4);setUpload(true);setProgress(0);setFollow(true);pendingCancel.current=false;uploadStarted.current=Date.now();setMessage('送信中');const finish=beginMetric('upload',{fileName:file.name,engine:model.x_meeting.engineId,modelId:model.x_meeting.modelId});try{const fresh=await client.connect(applyHealth);setModels(fresh.models);const current=fresh.models.find(m=>m.id===model.id);if(!serverAcceptsJobs(fresh.health)||!current||!current.x_meeting.processingMethods.some(m=>m.id===device)||diarize&&!effectiveDiarization(true,current))throw Error('サーバーまたは選択したモデルが準備中です。準備状況を確認してください。');clearJob();const value=await client.upload(file,current,device,effectiveDiarization(diarize,model),from,to,setProgress);finish('complete',{jobId:value.job.id});jobFile.current=fileKey(file);uploadedHashes.current.set(value.job.id,mediaHash);owned.current.add(value.job.id);reader.select(value.job.id);setJob(value.job);setMessage('認識を受け付けました。');if(pendingCancel.current){const stopped=await client.request(`/api/jobs/${value.job.id}/cancel`,{});setJob(stopped.job);}await refresh();await history();}catch(e){finish('error');setError(String(e));}finally{setUpload(false);}};
+ useEffect(()=>{if(incomingMedia){player.current?.pause();void load(incomingMedia,true);}},[incomingMedia]);
  const cancel=async()=>{try{if(upload){pendingCancel.current=true;setMessage('送信受付後に中止します。');return;}if(job&&(owned.current.has(job.id)||job.clientId==='transcript-cutter')){await client.request(`/api/jobs/${job.id}/cancel`,{});await refresh();}}catch(e){setError(String(e));}};
  const exportVtt=()=>segmentsToVtt(segments);
  const outputName=(extension='vtt')=>transcriptionName(job!,String(job?.fileName??file?.name??'transcript'),connectedUrl,extension);
@@ -168,7 +201,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  </SetupCard>
  <SetupCard number={4} title={job&&!busy?"次回の文字起こし":"文字起こし"} summary={upload?'送信中':job?statusLabel:''} active={currentStep===4} disabled={connecting||!workflow.allowed[4]&&!job} onOpen={()=>openStep(4)}>
 
-  <RecognitionRangeControls range={range} disabled={busy||!file} onSeek={rangeSeek.seek}/>{hashing&&<p role="status">元動画を照合中 {Math.round(hashProgress*100)}%</p>}
+  <RecognitionRangeControls range={range} disabled={busy||!file} onSeek={rangeSeek.seek}/>{comparing&&<p role="status">動画の内容を照合中</p>}{hashing&&<p role="status">元動画を照合中 {Math.round(hashProgress*100)}%</p>}
   <button className="primary-action start-recognition" disabled={!workflow.canStart||connecting||!range.valid||!mediaHash} onClick={()=>void recognize()}>文字起こし開始</button>
  </SetupCard>
 

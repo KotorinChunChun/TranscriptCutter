@@ -5,7 +5,8 @@ import {SaveMenu,useSaveOptions} from './save-menu';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {restoredWorkspace,useWorkspaceSave} from './workspace-storage';
 import type {RangeSelection} from './recognition-range';
-import {fileKey,confirmAction} from './browser';
+import {confirmAction} from './browser';
+import {sameMedia} from './media-identity';
 import {loadSpeechPreferences,saveSpeechPreferences} from './speech-preferences';
 import {BrowserWhisper,browserWhisperModels,browserWhisperInstalled,browserWhisperCached,probeBrowserWhisperGPU,removeBrowserWhisper,openWhisperAudio,whisperAudioChunk} from './browser-whisper';
 import {whisperSegments,type BrowserWhisperModel} from './browser-whisper-config';
@@ -26,7 +27,7 @@ import type {Job,Segment} from './speech-client';
 import type {RecognitionProps} from './recognition';
 export function BrowserRecognition({active,onTransfer,onMeeting,onActivity,sourceControls,incomingMedia}:RecognitionProps){
  const [restored]=useState(()=>restoredWorkspace<{recording?:RecordingSettings;range:RangeSelection;job:Job|null;segments:Segment[]}>('browser-recognition'));
- const engine=useRef(new BrowserWhisper()).current,haasEngine=useRef(new BrowserHaas()).current,controller=useRef<AbortController|null>(null),player=useRef<HTMLMediaElement>(null),sourceKey=useRef(restored?.file?fileKey(restored.file):'');
+ const engine=useRef(new BrowserWhisper()).current,haasEngine=useRef(new BrowserHaas()).current,controller=useRef<AbortController|null>(null),player=useRef<HTMLMediaElement>(null),sourceFile=useRef(restored?.file??null);
  const [modelId,setModelId]=useState(()=>{const id=loadSpeechPreferences('http://browser-whisper.local/').modelId;return id===browserHaasModel.id||browserWhisperModels.some(m=>m.id===id)?id:'tiny';}),[installed,setInstalled]=useState<Record<string,boolean>>({}),[working,setWorking]=useState(false),[installing,setInstalling]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const [devices,setDevices]=useState(()=>loadSpeechPreferences('http://browser-whisper.local/').devices),[gpu,setGpu]=useState<WhisperGpuStatus>({available:false,reason:'確認中'}),[checkingGpu,setCheckingGpu]=useState(true);
  const [diarize,setDiarize]=useState(()=>loadSpeechPreferences('http://browser-whisper.local/').mode==='nemotron'),[nemotronInstalled,setNemotronInstalled]=useState<boolean|null>(null),[nemotronCached,setNemotronCached]=useState(false);
@@ -85,10 +86,26 @@ export function BrowserRecognition({active,onTransfer,onMeeting,onActivity,sourc
  };
  const speed=(id:string)=>{const seconds=Number(job?.metadata?.runSeconds),length=Number(job?.rangeEnd??0)-Number(job?.rangeStart??0),engineId=id===browserHaasModel.id?'browser-haas':'browser-whisper',sameMode=id!==browserHaasModel.id||job?.metadata?.diarize===diarize;return job?.status==='complete'&&job.engine===engineId&&job.modelId===id&&sameMode&&(job.metadata?.executionDevice??'wasm')===deviceFor(id)&&seconds>0&&length>0?(length/seconds).toFixed(1)+'倍速':'未測定';};
  useEffect(()=>{if(incomingMedia){player.current?.pause();load(incomingMedia);}},[incomingMedia]);
- const load=(selected:File)=>{if(working)return;if(!isRecognitionMediaName(selected.name)){setError('動画・音声を選択してください。');return;}setFile(selected);setUrl(URL.createObjectURL(selected));setError('');if(sourceKey.current!==fileKey(selected)){setJob(null);setSegments([]);}};
+ const pendingMedia=useRef<AbortController|null>(null);
+ useEffect(()=>()=>pendingMedia.current?.abort(),[]);
+ const load=async(selected:File)=>{
+   if(working)return;
+   if(!isRecognitionMediaName(selected.name)){setError('動画・音声を選択してください。');return;}
+   const abort=new AbortController();
+   pendingMedia.current?.abort();
+   pendingMedia.current=abort;
+   setWorking(true);setError('');setMessage('動画の内容を照合中');
+   try{
+     if(await sameMedia(file,selected,abort.signal))return;
+     abort.signal.throwIfAborted();
+     sourceFile.current=null;
+     setFile(selected);setUrl(URL.createObjectURL(selected));setJob(null);setSegments([]);
+   }catch{if(!abort.signal.aborted)setError('動画の内容を照合できません。');}
+   finally{if(!abort.signal.aborted){setWorking(false);setMessage('');}}
+ };
  const recognize=async()=>{
   const device=deviceFor(model.id);if(!file||working||(!haasSelected&&checkingGpu)||!installed[model.id+':'+device]||(haasSelected&&diarize&&!nemotronInstalled))return;let bounds;try{bounds=range.request();}catch(error){setError(String(error));return;}
-  const abort=new AbortController();controller.current=abort;setWorking(true);setError('');setMessage('音声を準備中');setSegments([]);sourceKey.current=fileKey(file);
+  const abort=new AbortController();controller.current=abort;setWorking(true);setError('');setMessage('音声を準備中');setSegments([]);sourceFile.current=file;
   const engineId=haasSelected?'browser-haas':'browser-whisper';
   let current:Job={id:crypto.randomUUID().replaceAll('-',''),status:'running',phase:'preparing',engine:engineId,modelId:model.id,fileName:file.name,rangeStart:bounds.from,segmentCount:0,metadata:{executionTarget:'browser',executionDevice:device,modelDtype:haasSelected?'int4-onecomp':whisperDtype(device),...(device==='webgpu'?{gpuAdapter:gpu.adapter}:{}),modelRevision:model.revision,...(haasSelected?{diarize,diarizationModel:diarize?'nemotron-3-diarization':null}:{}),startedAt:new Date().toISOString()}},input:Awaited<ReturnType<typeof openWhisperAudio>>|undefined;
   const publish=(patch:Partial<Job>)=>{current={...current,...patch};setJob(current);};publish({});const rows:Segment[]=[],details={jobId:current.id,fileName:file.name,engine:engineId,modelId:model.id,executionDevice:device},started=performance.now();
@@ -151,8 +168,8 @@ export function BrowserRecognition({active,onTransfer,onMeeting,onActivity,sourc
 <p role="status" className="browser-model-message">{message}</p></div></section>
  <section className="setup-card"><div className="setup-static-heading"><span className="setup-number">3</span><strong>動画・音声</strong></div><div className="setup-content"><MediaDrop disabled={working} onLoad={load} label="ブラウザー認識の動画ドロップ領域">{url&&file&&<RecognitionMediaPreview file={file} url={url} player={player} onLoadedMetadata={()=>{recording.loaded();rangeSeek.loaded();}} onSeeked={rangeSeek.seeked} onTimeUpdate={rangeSeek.timeUpdate} onError={()=>setError('この形式はブラウザーでプレビューできません。')}/>}</MediaDrop></div></section>
  <section className="setup-card"><div className="setup-static-heading"><span className="setup-number">4</span><strong>文字起こし</strong></div><div className="setup-content"><RecognitionRangeControls range={range} disabled={working||!file} prefix="ブラウザー認識" onSeek={rangeSeek.seek}/><button className="primary-action start-recognition" disabled={working||!file||(!haasSelected&&checkingGpu)||!installed[modelId+':'+deviceFor(modelId)]||(haasSelected&&diarize&&!nemotronInstalled)||!supported||!range.valid} onClick={()=>void recognize()}>ブラウザーで文字起こし開始</button></div></section>
- </section><section className="recognition-output">{job&&<div className="recognition-save-tools"><SaveMenu stage={1} active={active} className="primary-action"/></div>}{working&&!deleting&&<button className="cancel-action" onClick={()=>{controller.current?.abort();stopEngines();}}>{installing?'導入を中止':'認識中止'}</button>}{job&&<><section className="recognition-progress" data-execution-device={String(job.metadata?.executionDevice??'wasm')} data-model-dtype={job.metadata?.modelDtype?JSON.stringify(job.metadata.modelDtype):undefined} data-run-seconds={typeof job.metadata?.runSeconds==='number'?job.metadata.runSeconds:undefined}><strong>{job.status==='complete'?'完了':job.status==='running'?'処理中':job.status==='cancelled'?'中止':job.status==='interrupted'?'中断':'エラー'}・{Math.round(position.fraction*100)}%</strong><progress aria-label="ブラウザー認識の進捗" max={1} value={position.fraction}/><p aria-label="ブラウザー認識の終了見込み">{estimate?`認識終了見込み（推定） ${new Date(estimate.finishAt).toLocaleTimeString('ja-JP')}・残り約${Math.ceil(estimate.remainingSeconds)}秒`:job.status==='running'?'終了見込み：進捗が得られるまで算出待ち':''}</p><p>確定字幕 {segments.length}件・{whisperDeviceLabel(job.metadata?.executionDevice==='webgpu'?'webgpu':'wasm')}{job.engine==='browser-haas'&&(job.metadata?.diarize?'・話者識別あり':'・話者識別なし')}</p>{job.status==='complete'&&typeof job.metadata?.runSeconds==='number'&&<p aria-label="ブラウザー認識の処理時間">処理時間 {job.metadata.runSeconds.toFixed(2)}秒</p>}</section><div className="row"><button className="primary-action" disabled={working||job.status!=='complete'||!segments.length||!file||sourceKey.current!==fileKey(file)} onClick={()=>{if(file){player.current?.pause();onTransfer({media:file,vtt:segmentsToVtt(segments),name:outputName(),segments});}}}>VTT編集</button>
- <button disabled={!onMeeting||working||job.status!=='complete'||!segments.length||!file||sourceKey.current!==fileKey(file)}
+ </section><section className="recognition-output">{job&&<div className="recognition-save-tools"><SaveMenu stage={1} active={active} className="primary-action"/></div>}{working&&!deleting&&<button className="cancel-action" onClick={()=>{controller.current?.abort();stopEngines();}}>{installing?'導入を中止':'認識中止'}</button>}{job&&<><section className="recognition-progress" data-execution-device={String(job.metadata?.executionDevice??'wasm')} data-model-dtype={job.metadata?.modelDtype?JSON.stringify(job.metadata.modelDtype):undefined} data-run-seconds={typeof job.metadata?.runSeconds==='number'?job.metadata.runSeconds:undefined}><strong>{job.status==='complete'?'完了':job.status==='running'?'処理中':job.status==='cancelled'?'中止':job.status==='interrupted'?'中断':'エラー'}・{Math.round(position.fraction*100)}%</strong><progress aria-label="ブラウザー認識の進捗" max={1} value={position.fraction}/><p aria-label="ブラウザー認識の終了見込み">{estimate?`認識終了見込み（推定） ${new Date(estimate.finishAt).toLocaleTimeString('ja-JP')}・残り約${Math.ceil(estimate.remainingSeconds)}秒`:job.status==='running'?'終了見込み：進捗が得られるまで算出待ち':''}</p><p>確定字幕 {segments.length}件・{whisperDeviceLabel(job.metadata?.executionDevice==='webgpu'?'webgpu':'wasm')}{job.engine==='browser-haas'&&(job.metadata?.diarize?'・話者識別あり':'・話者識別なし')}</p>{job.status==='complete'&&typeof job.metadata?.runSeconds==='number'&&<p aria-label="ブラウザー認識の処理時間">処理時間 {job.metadata.runSeconds.toFixed(2)}秒</p>}</section><div className="row"><button className="primary-action" disabled={working||job.status!=='complete'||!segments.length||!file||sourceFile.current!==file} onClick={()=>{if(file){player.current?.pause();onTransfer({media:file,vtt:segmentsToVtt(segments),name:outputName(),segments});}}}>VTT編集</button>
+ <button disabled={!onMeeting||working||job.status!=='complete'||!segments.length||!file||sourceFile.current!==file}
    onClick={()=>{if(file&&onMeeting){try{player.current?.pause();onMeeting(file,segments,job.duration??0);}catch(e){setError(String(e));}}}}>会議レポート</button>
  </div><div className="results"><table><thead><tr><th>時刻</th>{showSpeakers&&<th>話者</th>}<th>本文</th></tr></thead><tbody>{segments.map(s=><tr key={s.id}><td><button onClick={()=>{rangeSeek.preview(s.start);}}>{s.start.toFixed(3)}</button></td>{showSpeakers&&<td className="browser-result-speaker">{s.speaker??'話者不明'}</td>}<td>{s.text}</td></tr>)}</tbody></table></div></>}</section></div></section>;
 }

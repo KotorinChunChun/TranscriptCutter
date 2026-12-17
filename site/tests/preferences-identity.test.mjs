@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {loadSpeechPreferences,saveSpeechPreferences,processingChoice,speakerModes,modelsForSpeakerMode} from '../speech-preferences.ts';
-import {hashMedia,matchesSource,sourceIdentity} from '../media-identity.ts';
+import {sameMedia,hashMedia,matchesSource,sourceIdentity} from '../media-identity.ts';
 import {supportedModel} from '../recognition-options.ts';
 const model=(id,extra={})=>({id,x_meeting:{label:id,processingMethods:[{id:'cpu'},{id:'auto'}],defaultProcessingMethod:'auto',...extra}});
 test('preferences isolate servers, retain model-specific device choices and tolerate corrupt or unavailable storage',()=>{
@@ -22,4 +22,14 @@ test('streaming media identity agrees with SHA-256 across chunk boundaries and r
  assert.equal(hash,createHash('sha256').update(bytes).digest('hex'));
  const job={id:'a',status:'complete',fileName:'same.mp4',sourceSha256:hash,sourceBytes:file.size};assert.equal(matchesSource(job,hash,file.size),true);assert.equal(matchesSource(job,await hashMedia(new Blob(['different'])),9),false);assert.equal(matchesSource(job,hash,file.size+1),false);assert.equal(sourceIdentity({id:'old',status:'complete',fileName:'same.mp4'}),null);
  await assert.rejects(hashMedia(file,AbortSignal.abort()),{name:'AbortError'});
+});
+
+test('media reassociation verifies equal bytes independently of name, metadata and File instance',async()=>{
+ const file=(bytes,name='demo.mp4')=>new File([bytes],name,{lastModified:123});
+ const a=file('abc');
+ assert.ok(await sameMedia(a,file('abc')));
+ assert.ok(await sameMedia(a,file('abc','copy.mp4')));
+ assert.equal(await sameMedia(a,file('xyz')),false);
+ assert.equal(await sameMedia(null,a),false);
+ await assert.rejects(sameMedia(a,a,AbortSignal.abort()),{name:'AbortError'});
 });
