@@ -124,7 +124,7 @@ export function reportContent(report:Report) {
   }
   const speakers=stats.speakers.map(s=>({name:s.name,duration:clock(s.seconds),percent:s.percent.toFixed(1)}));
   return {title:report.title.replace(/\.(mp4|m4a|wav|webm|mp3|vtt|mov|mkv|ogg)$/i,''),
-    meta:'収録時間　'+clock(report.duration)+'　　話者　'+speakers.length+'名　　延べ発言時間　'+clock(stats.total),
+    meta:'収録時間　'+clock(report.duration)+'　　話者別　'+speakers.length+'行　　延べ発言時間　'+clock(stats.total),
     sections,speakers,instruction:report.instruction,
     legend:'比率は延べ発言時間に対する割合です。同時発話は各話者に計上します。'+
       (stats.estimated?stats.estimated+'件は字幕の表示時間から推定しました。':'')};

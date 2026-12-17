@@ -144,3 +144,15 @@
 .recognition .media-drop .recognition-media-preview { display:block; width:100%; margin:0; border-radius:4px; }
 .recognition .media-drop video.recognition-media-preview { max-height:38vh; object-fit:contain; background:#000; }
 .recognition .media-drop audio.recognition-media-preview { min-height:54px; }
+
+@media(max-width:460px){
+ .workflow .brand-full,.workflow .tab-full{display:none;}
+ .workflow .brand-short,.workflow .tab-short{display:inline;}
+ .workflow .workflow-brand{flex:0 0 30px;padding-inline:0;}
+ .workflow .stage-toggle button{padding-inline:3px;}
+ .workflow .workflow-terminology{padding-inline:3px;}
+}
+@media(max-width:350px){
+ .workflow{gap:1px;padding-inline:1px;}
+ .workflow .stage-toggle button{padding-inline:1px;}
+}

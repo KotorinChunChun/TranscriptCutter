@@ -12,7 +12,7 @@ import {useSpeakingNames,useSpeakerAudio} from './meeting-playback';
 import {ReportMenu} from './meeting-export';
 import type {MeetingActions} from './meeting-transfer';
 import {readMeetingProject} from './src/lib/meeting-project';
-import {Scissors,Save} from 'lucide-react';
+import {Scissors,Save,Play,Pause} from 'lucide-react';
 import './meeting.css';
 
 export type MeetingSource = {report: Report; media: File | null; local?: boolean; originalKey?:string; linkedMedia?: string; verified?:boolean};
@@ -169,7 +169,13 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   const [url,setUrl] = useState('');
   const [duration,setDuration] = useState(report.duration);
   const [time,setTime] = useState(0);
-  const [tab,setTab] = useState(0);
+  const [tab,setReportTab] = useState(0);
+  const [pane,setPane]=useState<'video'|'timeline'|'report'>('video');
+  const [playing,setPlaying]=useState(false);
+  function setTab(index:number) {
+    setPane('report');
+    setReportTab(index);
+  }
   const [editing,setEditing]=useState<string|null>(null);
   const [rate,setRate]=useState(1);
   const [undo,setUndo]=useState<Report|null>(null);
@@ -308,7 +314,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
     for(const i of highlight.current)if(!current.some(c=>c.index===i))pane.querySelector('[data-row="'+i+'"]')?.classList.remove('playing');
     for(const item of current)pane.querySelector('[data-row="'+item.index+'"]')?.classList.add('playing');
     highlight.current=current.map(item=>item.index);
-  },[active,tab,time,timed]);
+  },[active,tab,time,timed,pane]);
 
   return <>
     {editing!==null&&active&&<SpeakerDialog report={report} initialName={editing} close={()=>setEditing(null)} save={next=>{
@@ -322,9 +328,26 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
       <ReportMenu active={active} report={duration===report.duration?report:{...report,duration}} onError={setError}/>
       <button disabled={!!progress} aria-label="プロジェクトを保存" title="会議プロジェクトを保存（JSON）" onClick={()=>actions.save({...report,instruction})}><Save size={17}/><span><span className="meeting-project-label">プロジェクトを</span>保存</span></button>
     </header>
-    <div className="meeting-layout">
+    <nav className="meeting-mobile-tabs" aria-label="会議の表示">
+      {['動画','タイムライン',...tabs].map((name,i)=><button key={name}
+        aria-pressed={i===0?pane==='video':i===1?pane==='timeline':pane==='report'&&tab===i-2}
+        onClick={()=>i===0?setPane('video'):i===1?setPane('timeline'):setTab(i-2)}>{name}</button>)}
+    </nav>
+    <div className="meeting-layout" data-pane={pane}>
+      {url&&pane!=='video'&&<div className="meeting-mobile-player">
+        <button aria-label={playing?'一時停止':'再生'} onClick={()=>{
+          const video=player.current;
+          if(!video)return;
+          if(video.paused)void video.play().catch(()=>setError('動画タブから再生してください。'));
+          else video.pause();
+        }}>{playing?<Pause size={18}/>:<Play size={18}/>}</button>
+        <span>{clock(time)}</span>
+        {audio.selection.solo!==null&&<button className="meeting-solo-reset" onClick={audio.reset}
+          title="全員に戻す"><Volume2 size={16}/>{audio.selection.solo}のみ・解除</button>}
+      </div>}
       <div className="meeting-left">
         {url ? <video ref={player} src={url} controls playsInline preload="metadata"
+          onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
           onError={()=>setError('このメディアを再生できません。動画または音声をドロップしてください。')}
           onLoadedMetadata={e => {
             const v=e.currentTarget;
@@ -369,7 +392,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
               seek(next.start);
             }}>
               {s.ranges.map(r=><span key={r.start} style={{background:colors[i%colors.length],left:r.start/duration*100+'%',width:(r.end-r.start)/duration*100+'%'}}/>)}
-              <i style={{left:time/duration*100+'%'}}/>
+              <i aria-hidden="true" style={{left:'clamp(3px, '+(duration?time/duration*100:0)+'%, 100% - 3px)'}}/>
             </button>
           </div>)}
         </div>

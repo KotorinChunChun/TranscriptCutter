@@ -54,3 +54,16 @@ export function scheduleGain(param:Pick<AudioParam,'cancelScheduledValues'|'setV
     param.setValueAtTime(changes[i].gain,now+delay);
   }
 }
+
+// The gain map already excludes overlapping voices. Look for the next
+// audible window in that same map so seek and mute boundaries agree.
+export function soloPosition(changes:readonly Change[],position:number) {
+  let lo=0,hi=changes.length;
+  while(lo+1<hi) {
+    const mid=(lo+hi)>>>1;
+    if(changes[mid].time<=position)lo=mid;else hi=mid;
+  }
+  if(changes[lo].gain)return {action:'play',end:changes[lo+1]?.time} as const;
+  const next=changes[lo+1];
+  return next?{action:'seek',start:next.time} as const:{action:'pause'} as const;
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {everyone,toggleSpeaker,speakerGain,scheduleGain} from '../src/lib/meeting-audio.ts';
+import {everyone,toggleSpeaker,speakerGain,soloPosition,scheduleGain} from '../src/lib/meeting-audio.ts';
 
 const speakers=[
   {name:'甲',ranges:[{start:0,end:4},{start:7,end:9}]},
@@ -38,4 +38,16 @@ test('audio clock reschedules gain on seek, pause, rate change and reset',()=>{
   assert.deepEqual(calls,[12,[1,12],[0,14]]);
   scheduleGain(param,speakerGain(speakers,everyone),13,5,2);
   assert.deepEqual(calls,[13,[1,13]]);
+});
+
+test('solo jumps over silence and other voices, respects overlap and stops at the final end',()=>{
+ const changes=speakerGain(speakers,solo);
+ assert.deepEqual(soloPosition(changes,1),{action:'play',end:2});
+ for(const pos of [2,3,4,6.99])assert.deepEqual(soloPosition(changes,pos),{action:'seek',start:7});
+ assert.deepEqual(soloPosition(changes,7),{action:'play',end:9});
+ assert.deepEqual(soloPosition(changes,9),{action:'pause'});
+ const joined=speakerGain([{name:'甲',ranges:[{start:1,end:2},{start:2,end:3}]}],solo);
+ assert.deepEqual(soloPosition(joined,0),{action:'seek',start:1});
+ assert.deepEqual(soloPosition(joined,2),{action:'play',end:3});
+ assert.deepEqual(soloPosition(speakerGain([],solo),1),{action:'pause'});
 });

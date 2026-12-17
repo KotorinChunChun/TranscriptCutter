@@ -19,8 +19,9 @@ function movie(source:MeetingSource):Movie|null {
   if(source.local||source.verified)return {name:source.linkedMedia??source.report.title,size:null};
   return null;
 }
-function connected(source:MeetingSource,editor:EditorBridge) {
-  return editor.link?.key===linkMeeting(source.report).key&&matchesMovie(movie(source),editor.file);
+async function connected(source:MeetingSource,editor:EditorBridge,signal:AbortSignal) {
+  if(editor.link?.key!==linkMeeting(source.report).key)return false;
+  return source.media?sameMedia(source.media,editor.file,signal):matchesMovie(movie(source),editor.file);
 }
 
 export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:RefObject<(()=>File[])|null>,
@@ -76,7 +77,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     if(!source){show(stage);return;}
     void run(async signal=>{
       const ed=editor();
-      const linked=connected(source,ed);
+      const linked=await connected(source,ed,signal);
       if(ed.occupied&&!linked) {
         if(!explicit){show(stage);return;}
         if(!await confirmAction('現在の編集を保存ポイントに残し、この会議の字幕と動画に切り替えますか？'))return;
@@ -100,7 +101,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     bind:report=>editor().bind(linkMeeting(report)),
     save:report=>{void run(async signal=>{
       if(!source)return;
-      const ed=editor(),linked=connected(source,ed);
+      const ed=editor(),linked=await connected(source,ed,signal);
       if(!linked&&ed.occupied&&!await confirmAction('別の編集作業が開かれています。この会議のデータだけでプロジェクトを保存しますか？'))return;
       signal.throwIfAborted();
       const editing=linked?syncVoices(ed.editing,ed.link!,report):newEditing(report);
@@ -180,7 +181,7 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
       }
       if(!input){setShared(null);show(1);return;}
       const current=input;
-      const file=current.media??(editorRef.current&&connected(current,editorRef.current)?editorRef.current.file:null);
+      const file=current.media??(editorRef.current&&await connected(current,editorRef.current,signal)?editorRef.current?.file:null);
       const present=!!file&&await alreadyLoaded(file);
       let loaded=present?file:null;
       if(movie(current)&&!present&&(requested||!occupied)) {
@@ -193,7 +194,17 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
       show(1);
     });
   }
-  return {actions,setSource,toEditor,toMeeting,toRecognition,loading,progress,label:progressLabel(progress),problem,clear:()=>setProblem(''),
+  function transferCaptions(media:File,route:File|null,ready:(file:File,routed:boolean)=>void) {
+    void run(async signal=>{
+      reportStage('字幕と動画を照合中');
+      const routed=!!route&&await sameMedia(route,media,signal);
+      const target=routed?route:editor().file;
+      if(target&&!await sameMedia(target,media,signal))throw Error('別の元動画が選択されています。元動画を合わせてから追加してください。');
+      signal.throwIfAborted();
+      ready(target??media,routed);
+    });
+  }
+  return {transferCaptions,actions,setSource,toEditor,toMeeting,toRecognition,loading,progress,label:progressLabel(progress),problem,clear:()=>setProblem(''),
     cancel:()=>controller.current?.abort(),
     shared:shared&&{report:shared.source.report,media:shared.media,load:!shared.media&&movie(shared.source)?()=>toRecognition(false,shared.source):undefined,
       download:(report:Report)=>download('共有字幕.vtt',meetingVtt(report),'text/vtt;charset=utf-8')}};

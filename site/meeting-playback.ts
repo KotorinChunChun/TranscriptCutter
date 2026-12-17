@@ -1,4 +1,4 @@
-import {everyone,speakerGain,scheduleGain,toggleSpeaker,type Selection,type Speakers} from './src/lib/meeting-audio';
+import {everyone,speakerGain,soloPosition,scheduleGain,toggleSpeaker,type Selection,type Speakers} from './src/lib/meeting-audio';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
 import {findActiveTimedItems} from './src/lib/transcript-playback';
 import {speakerIndex} from './src/lib/meeting-speakers';
@@ -98,15 +98,31 @@ export function useSpeakerAudio(player:RefObject<HTMLVideoElement|null>,speakers
     const graph=output.current;
     if(!video||!graph)return;
     const {context,gain}=graph;
+    let timer:number|undefined;
     const sync=()=>{
+      window.clearTimeout(timer);
       const playing=!video.paused&&!video.seeking&&!video.ended&&video.readyState>=2;
-      scheduleGain(gain.gain,changes,context.currentTime,video.currentTime,playing?video.playbackRate:0);
+      const now=video.currentTime;
+      scheduleGain(gain.gain,changes,context.currentTime,now,playing?video.playbackRate:0);
+      if(!playing||selection.solo===null||video.playbackRate<=0)return;
+      const step=soloPosition(changes,now);
+      if(step.action==='pause'||(step.action==='seek'&&step.start>=video.duration)) {
+        video.pause();
+      } else if(step.action==='seek') {
+        // Seek only while playing; a paused scrub must stay at the chosen time.
+        video.currentTime=step.start;
+      } else if(step.end!==undefined) {
+        timer=window.setTimeout(sync,Math.max(12,(step.end-now)*1000/video.playbackRate));
+      }
     };
     sync();
     if(selection===everyone)return;
     const events=['play','playing','pause','waiting','seeking','seeked','ratechange','timeupdate','ended'];
     events.forEach(event=>video.addEventListener(event,sync));
-    return ()=>events.forEach(event=>video.removeEventListener(event,sync));
+    return ()=>{
+      window.clearTimeout(timer);
+      events.forEach(event=>video.removeEventListener(event,sync));
+    };
   },[changes,player,selection]);
   useEffect(()=>()=>{
     const graph=output.current;
