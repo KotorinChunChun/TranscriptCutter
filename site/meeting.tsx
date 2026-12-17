@@ -12,7 +12,8 @@ import {useSpeakingNames,useSpeakerAudio} from './meeting-playback';
 import {ReportMenu} from './meeting-export';
 import type {MeetingActions} from './meeting-transfer';
 import {readMeetingProject} from './src/lib/meeting-project';
-import {Scissors,Save,Play,Pause} from 'lucide-react';
+import {speakerTree} from './src/lib/meeting-speakers';
+import {Scissors,Save,Play,Pause,ChevronRight} from 'lucide-react';
 import './meeting.css';
 
 export type MeetingSource = {report: Report; media: File | null; local?: boolean; originalKey?:string; linkedMedia?: string; verified?:boolean};
@@ -190,6 +191,15 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   const controller = useRef<AbortController|null>(null);
   const list = useRef<HTMLDivElement>(null);
   const stats = useMemo(() => speakerStats(rows),[rows]);
+  const tree=useMemo(()=>speakerTree(stats.speakers,report.speakerParents),[stats,report.speakerParents]);
+  const [folded,setFolded]=useState<Set<string>>(()=>new Set());
+  function toggleGroup(name:string){
+    setFolded(previous=>{
+      const next=new Set(previous);
+      if(!next.delete(name))next.add(name);
+      return next;
+    });
+  }
   const speaking=useSpeakingNames(player,url,active,stats.speakers);
   const audio=useSpeakerAudio(player,stats.speakers);
   function editSpeaker(name:string) {
@@ -368,12 +378,20 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
             {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}><Undo2 size={16}/>変更を戻す</button>}
             {!url&&<span>{clock(time)} / {clock(duration)}</span>}</div>
         <div className="meeting-tracks">
-          {stats.speakers.map((s,i)=><div key={s.name} className="meeting-speaker">
+          {tree.map(({parent,members,seconds,percent})=><div
+            key={parent?'source:'+parent:'voice:'+members[0].speaker.name}
+            className={parent?'meeting-branch':undefined}>
+            {parent&&<button className="meeting-branch-head" aria-expanded={!folded.has(parent)}
+              aria-label={parent+'の話者一覧'} onClick={()=>toggleGroup(parent)}>
+              <ChevronRight size={18}/><strong>{parent}</strong>
+              <span>{members.length}行</span><span>{clock(seconds)}</span><b>{percent.toFixed(1)}%</b>
+            </button>}
+            {(!parent||!folded.has(parent))&&members.map(({speaker:s,index:i,label})=><div key={s.name} className="meeting-speaker">
             <div><i style={{background:colors[i%colors.length]}}/>
               <button className="meeting-speaker-name" disabled={!!progress} aria-haspopup="dialog"
                 aria-label={s.name+'の話者名を変更'} aria-current={speaking.has(s.name)?'true':undefined}
                 onClick={()=>editSpeaker(s.name)}>
-                <strong>{s.name}</strong>
+                <strong title={s.name}>{label}</strong>
                 {speaking.has(s.name)?<AudioLines size={18} aria-hidden="true"/>:<Pencil size={15} aria-hidden="true"/>}
               </button>
               {url&&<div className="meeting-listen">
@@ -394,6 +412,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
               {s.ranges.map(r=><span key={r.start} style={{background:colors[i%colors.length],left:r.start/duration*100+'%',width:(r.end-r.start)/duration*100+'%'}}/>)}
               <i aria-hidden="true" style={{left:'clamp(3px, '+(duration?time/duration*100:0)+'%, 100% - 3px)'}}/>
             </button>
+            </div>)}
           </div>)}
         </div>
       </div>

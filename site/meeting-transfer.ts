@@ -1,4 +1,5 @@
 import {useRef,useState,type RefObject} from 'react';
+import {isRecognitionMediaName} from './src/lib/media-file';
 import type {MeetingSource} from './meeting';
 import {readMediaBlob,progressLabel,type TransferProgress} from './src/lib/meeting-progress';
 import {confirmAction} from './browser';
@@ -55,7 +56,10 @@ export function useMeetingTransfer(editorRef:RefObject<EditorBridge|null>,files:
     const response=await fetch('/meeting/media',{signal});
     const blob=await readMediaBlob(response,signal,setProgress);
     reportStage('動画を編集用に準備中');
-    const file=new File([blob],info.name,{type:blob.type,lastModified:0});
+    // A startup report may use a human title without the linked MP4 extension.
+    const name=!isRecognitionMediaName(info.name)&&response.headers.get('Content-Type')?.startsWith('video/mp4')
+      ?info.name+'.mp4':info.name;
+    const file=new File([blob],name,{type:blob.type,lastModified:0});
     cache.current={key,file};
     return file;
   }

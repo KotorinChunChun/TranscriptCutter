@@ -51,7 +51,7 @@ function SharedCaptions({shared,busy,file,prior}:Pick<RecognitionProps,'shared'>
  const report=useMemo(()=>{
    if(!shared||!file||!media||!prior||(compare&&!result?.match))return shared?.report;
    const names=new Map(prior.labels.map(label=>[label.id,label.name??'']));
-   return assignLights(shared.report,prior.lights,names,prior.range).next;
+   return assignLights(shared.report,prior.lights,names,prior.range,prior.result).next;
  },[shared,file,prior,media,compare,result]);
  if(!shared||!report)return null;
  return <details className="setup-card meeting-shared">
@@ -83,7 +83,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  const restoreJob=useRef(!!restored?.data.job),restoreSetup=useRef(!!restored);
  const client=useRef(new SpeechClient(speechSessionClientId())).current,reader=useRef(new RecognitionResults(client)).current;
  const resultList=useRef<HTMLDivElement>(null),player=useRef<HTMLMediaElement>(null),pendingCancel=useRef(false),owned=useRef(new Set<string>()),jobFile=useRef(''),uploadStarted=useRef(0);
- const [file,setFile]=useState<File|null>(restored?.file??null),[url,setUrl]=useState(()=>restored?.file?URL.createObjectURL(restored.file):''),[models,setModels]=useState<Model[]>([]),[modelId,setModelId]=useState(''),[device,setDevice]=useState('auto'),[speakerMode,setSpeakerMode]=useState('none'),[connected,setConnected]=useState(false),[message,setMessage]=useState('接続中'),[error,setError]=useState('');
+ const [file,setFile]=useState<File|null>(restored?.file??null),[url,setUrl]=useState(()=>restored?.file?URL.createObjectURL(restored.file):''),[models,setModels]=useState<Model[]>([]),[modelId,setModelId]=useState(''),[device,setDevice]=useState('auto'),[preferredSpeakerMode,setSpeakerMode]=useState('none'),[connected,setConnected]=useState(false),[message,setMessage]=useState('接続中'),[error,setError]=useState('');
  const range=useRecognitionRange(file,restored?.data.range);
  const [comparing,setComparing]=useState(false);
  const [mediaHash,setMediaHash]=useState(''),[hashing,setHashing]=useState(false),[hashProgress,setHashProgress]=useState(0),[confirmedSource,setConfirmedSource]=useState<{id:string;hash:string}|null>(null);
@@ -102,6 +102,8 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  useWorkspaceSave('server-recognition',snapshot,file);
  const connectionError=(e:unknown)=>{const required=needsBearerKey(e);setConnected(false);setKeyRequired(required);if(required)setAuthMode('bearer');setShowConnection(true);setSetupStep(1);setError(String(e));};
  const [updatedAt,setUpdatedAt]=useState(0),[pollError,setPollError]=useState(''),[clock,setClock]=useState(Date.now()),[page,setPage]=useState(0),[follow,setFollow]=useState(true);
+ const sourceMode=!!recording.prior?.result;
+ const speakerMode=sourceMode?'none':preferredSpeakerMode;
  const choices=modelsForSpeakerMode(models,speakerMode),modes=speakerModes(models),diarize=speakerMode!=='none';
  const model=choices.find(m=>m.id===modelId),busy=comparing||upload||isActiveJob(job),position=recognitionProgress(job);
  const rangeSeek=useMediaRangeSeek(file,player,range,busy);
@@ -112,7 +114,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  useEffect(()=>{if(!active||!connected||serverUrl!==connectedUrl)return;let cancelled=false,pending=false;
  const check=async()=>{if(pending)return;pending=true;try{const value=await client.connect(health=>{if(!cancelled)applyHealth(health);});if(!cancelled){setHealthError('');setModels(value.models);}}catch(e){if(!cancelled){setHealthError(String(e));setModels([]);}}finally{pending=false;}};
  void check();const timer=setInterval(()=>void check(),preparation.blocked?2000:15000);window.addEventListener('focus',check);return()=>{cancelled=true;clearInterval(timer);window.removeEventListener('focus',check);};},[active,connected,connectedUrl,serverUrl,client,preparation.blocked]);
- useEffect(()=>{if(busy||!models.length)return;const prefs=loadSpeechPreferences(connectedUrl),mode=speakerModes(models).some(m=>m.id===speakerMode)?speakerMode:'none',list=modelsForSpeakerMode(models,mode),selected=list.find(m=>m.id===modelId)??list.find(m=>m.id===prefs.modelId)??list[0];setSpeakerMode(mode);setModelId(selected?.id??'');setDevice(current=>processingChoice(selected,current));},[models,busy,connectedUrl,speakerMode,modelId]);
+ useEffect(()=>{if(busy||!models.length)return;const prefs=loadSpeechPreferences(connectedUrl),mode=speakerModes(models).some(m=>m.id===speakerMode)?speakerMode:'none',list=modelsForSpeakerMode(models,mode),selected=list.find(m=>m.id===modelId)??list.find(m=>m.id===prefs.modelId)??list[0];if(!sourceMode)setSpeakerMode(mode);setModelId(selected?.id??'');setDevice(current=>processingChoice(selected,current));},[models,busy,connectedUrl,speakerMode,modelId,sourceMode]);
  const connectionCurrent=connected&&!healthError&&canConfigureConnection(true,connectedUrl,serverUrl),workflow=recognitionSetup({connected:connectionCurrent,ready:serverReady,modelSelected:!!model&&model.x_meeting.available!==false&&model.x_meeting.runtimeReady!==false,methodSelected:!!model?.x_meeting.processingMethods.some(m=>m.id===device),hasFile:!!file,busy}),manageLink=connectionCurrent?(managementProxy??managementUrl(connectedUrl)):null;
  useEffect(()=>{if(follow&&busy&&resultList.current)resultList.current.scrollTop=resultList.current.scrollHeight;},[segments.length,follow,busy,search]);
  const {statusLabel,phaseLabel,waitingReason}=recognitionLabels(job);
@@ -188,7 +190,7 @@ function ServerRecognition({active,onTransfer,onMeeting,onActivity,historyHost,s
  </SetupCard>
  <SetupCard number={2} tone={!workflow.allowed[3]?'warning':undefined} title={job?"次回のモデルと処理方式":"モデルと処理方式"} summary={!connectionCurrent?'接続待ち':preparation.blocked?'サーバー準備中':serverReady===false||!models.length?'利用可能なモデルなし':model?`${model.x_meeting.label}・${model.x_meeting.processingMethods.find(m=>m.id===device)?.label??'処理方式を選択'}`:'モデルを選択'} active={currentStep===2} disabled={busy||connecting||!workflow.allowed[2]} onOpen={()=>openStep(2)}>
   <div className="row server-actions">{manageLink&&<a className={`setup-link ${serverReady===false||!models.length?'primary-action':''}`} href={manageLink} target="_blank" rel="noopener noreferrer">サーバー管理を開く ↗</a>}<button disabled={busy||connecting} onClick={()=>void connect()}>準備状況を更新</button><div className="preparation-status" role="status">{serverReady===false||!models.length?serverReason||'利用可能なモデルがありません':`利用可能モデル ${models.length}件`}</div></div>
-  <div className="model-fields server-model-fields"><label className="speaker-model">話者識別モデル<select aria-label="話者識別モデル" value={speakerMode} disabled={busy} onChange={e=>chooseMode(e.target.value)}>{modes.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+  <div className="model-fields server-model-fields">{sourceMode?<strong>発言元別に話者識別済み</strong>:<label className="speaker-model">話者識別モデル<select aria-label="話者識別モデル" value={speakerMode} disabled={busy} onChange={e=>chooseMode(e.target.value)}>{modes.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>}
   <label>文字起こしモデル <select aria-label="認識モデル" value={modelId} disabled={!choices.length||busy||speakerMode.startsWith('integrated:')} onChange={e=>chooseModel(e.target.value)}>{!choices.length&&<option value="">利用可能なモデルなし</option>}{choices.map(m=><option key={m.id} value={m.id}>{m.x_meeting.engineLabel} / {m.x_meeting.label}{m.x_meeting.integratedDiarization?'（話者識別内蔵）':''}{m.x_meeting.available===false||m.x_meeting.runtimeReady===false?'（準備が必要）':''}</option>)}</select></label>
   <label>処理方式 <select aria-label="処理方式" disabled={busy||!model} value={device} onChange={e=>chooseDevice(e.target.value)}>{(model?.x_meeting.processingMethods??[]).map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
   </div>

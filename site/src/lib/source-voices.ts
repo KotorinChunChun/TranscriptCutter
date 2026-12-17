@@ -100,7 +100,17 @@ export function sourceVoices(plan:SourcePlan,probs:Float32Array):LocalVoices {
   // independent voice before converting a personal name into a parent node.
   const accepted=support.filter(s=>group?s.seconds>=.6:
     s.clear>=4&&(s.turns>=2||s.clear>=10)&&s.seconds>=support[0].seconds*.025);
-  const tree=group||accepted.length>=2;
+  // A one-way change of microphone or bandwidth can resemble a new person.
+  // Require a return to a previous clear voice on a personal tile.
+  const seen=new Set<number>();
+  let previous=-1,returned=false;
+  if(!group&&accepted.length>=2)for(const run of runs) {
+    if(run.clear<1.2||run.channel===previous||!accepted.some(s=>s.channel===run.channel))continue;
+    if(seen.has(run.channel)){returned=true;break;}
+    previous=run.channel;
+    seen.add(previous);
+  }
+  const tree=group||returned;
   const numbers=new Map<number,number>();
   const voices:Span[]=[];
   for(const r of runs) {
@@ -119,6 +129,7 @@ export function sourceMatcher(result:SourceResult,range:WindowTime) {
   const spans=result.sources.flatMap(s=>s.voices).sort((a,b)=>a.start-b.start);
   const ends:number[]=[];
   for(const s of spans)ends.push(Math.max(ends.at(-1)??0,s.end));
+  const ambiguous=[...result.ambiguous].sort((a,b)=>a.start-b.start);
   const parents=new Set(result.sources.filter(s=>s.tree).map(s=>s.name));
   return (row:WindowTime,fallback:string)=>{
     if(row.start<range.start||row.end>range.end)return null;
@@ -134,16 +145,28 @@ export function sourceMatcher(result:SourceResult,range:WindowTime) {
     }
     // Two lit tiles on a mono track are not two independently observed voices.
     // Preserve time and flag it rather than teaching either source this mixture.
-    for(const w of result.ambiguous){
-      if(w.start>=row.end)break;
+    // The detector emits disjoint windows in time order.
+    lo=0;hi=ambiguous.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(ambiguous[mid].end<=row.start)lo=mid+1;else hi=mid;
+    }
+    for(let i=lo;i<ambiguous.length&&ambiguous[i].start<row.end;i++){
+      const w=ambiguous[i];
       const start=Math.max(w.start,row.start),end=Math.min(w.end,row.end);
-      if(end-start>=.1)intervals.push({speaker:'同時点灯・要確認',start,end});
+      if(end-start>=Math.min(.1,(row.end-row.start)/2))intervals.push({speaker:'同時点灯・要確認',start,end});
     }
     intervals.sort((a,b)=>a.start-b.start);
     const label=parents.has(fallback)?fallback+'-話者不明':fallback||'話者不明';
     const speaker=intervals.length?[...new Set(intervals.map(s=>s.speaker))].join(' / '):label;
-    return {speaker,intervals,review:!intervals.length||intervals.some((s,i)=>s.speaker.endsWith('話者不明')||
-      s.speaker==='同時点灯・要確認'||(i>0&&s.start<intervals[i-1].end&&s.speaker!==intervals[i-1].speaker))};
+    let latest:Span|undefined;
+    const review=!intervals.length||intervals.some(s=>{
+      if(s.speaker.endsWith('話者不明')||s.speaker==='同時点灯・要確認')return true;
+      if(latest&&s.start<latest.end&&s.speaker!==latest.speaker)return true;
+      if(!latest||latest.end<s.end)latest=s;
+      return false;
+    });
+    return {speaker,intervals,review};
   };
 }
 

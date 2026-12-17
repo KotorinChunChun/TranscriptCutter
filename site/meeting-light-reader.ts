@@ -1,9 +1,10 @@
+import type {SourceResult} from './src/lib/source-voices';
 import {ALL_FORMATS,BlobSource,CanvasSink,Input} from 'mediabunny';
 import {badgeDetector,matchBadge,sampleWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
 
 type Label={name?:string;samples?:string[];id:number;image:string;at:number;seconds:number;count:number};
-export type Scan={ocrFailed?:boolean;labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
-export type ScanProgress={ocr?:boolean;done:number;total:number;time:number};
+export type Scan={result?:SourceResult;uncertain?:WindowTime[];ocrFailed?:boolean;labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
+export type ScanProgress={message?:string;ocr?:boolean;done:number;total:number;time:number};
 
 function thumbnail(image:ImageData,b:Badge) {
   const canvas=document.createElement('canvas');
@@ -20,6 +21,13 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
   if(!windows.length)throw Error('解析範囲を確認してください。');
   const lights:Light[]=[],groups:(Label&{badge:Badge})[]=[];
   let ambiguous=0;
+  const uncertain:WindowTime[]=[];
+  function skip(win:WindowTime) {
+    ambiguous++;
+    const last=uncertain.at(-1);
+    if(last?.end===win.start)last.end=win.end;
+    else uncertain.push({...win});
+  }
   const source=new BlobSource(file);
   const input=new Input({formats:ALL_FORMATS,source});
   const stop=()=>input.dispose();
@@ -46,7 +54,7 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
         ctx.drawImage(frame.canvas,0,0);
         const image=ctx.getImageData(0,0,width,height);
         const found=detect(image.data);
-        if(found.length>1)ambiguous++;
+        if(found.length>1)skip(win);
         if(found.length===1) {
           const badge=found[0];
           const match=matchBadge(groups,badge);
@@ -79,7 +87,7 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
     if(done!==windows.length)throw Error('録画を最後まで読み取れませんでした。');
     const labels=groups.filter(g=>g.count>=2).sort((a,b)=>b.seconds-a.seconds)
       .map(({badge,...label})=>label);
-    return {labels,lights,ambiguous,range,tint};
+    return {labels,lights,uncertain,ambiguous,range,tint};
   } finally {
     signal.removeEventListener('abort',stop);
     if(!signal.aborted)input.dispose();

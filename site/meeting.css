@@ -236,3 +236,21 @@
 @media (max-width:930px) and (max-height:500px) and (min-width:700px) {
   .meeting-mobile-tabs { grid-template-columns:repeat(6,minmax(0,1fr)); }
 }
+
+.meeting-branch { margin-bottom:7px; }
+.meeting .meeting-branch-head {
+  display:flex; width:100%; flex-wrap:wrap; justify-content:flex-start; gap:6px;
+  padding:6px; border-color:#b7d6ca; background:#e7f5ef; color:#114e40;
+  font-variant-numeric:tabular-nums;
+}
+.meeting-branch-head[aria-expanded=true] svg { transform:rotate(90deg); }
+.meeting-branch-head strong { margin-right:auto; text-align:left; overflow-wrap:anywhere; }
+.meeting-branch-head b { min-width:58px; text-align:right; }
+.meeting-branch .meeting-speaker { position:relative; margin-left:10px; padding:4px 0 1px 16px; border-left:2px solid #adcec1; }
+.meeting-branch .meeting-speaker::before { content:""; position:absolute; top:18px; left:0; width:12px; height:2px; background:#adcec1; }
+@media(max-width:540px) {
+  .meeting-branch-head strong { flex-basis:calc(100% - 30px); }
+  .meeting-branch-head span:first-of-type { margin-left:24px; margin-right:auto; }
+  .meeting-branch .meeting-speaker { margin-left:5px; padding-left:12px; }
+  .meeting-branch .meeting-speaker::before { width:9px; }
+}

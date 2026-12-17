@@ -7,6 +7,8 @@ import type {Tint} from './src/lib/meeting-lights';
 import {formatTime,parseTimestamp} from './src/lib/vtt';
 import {readLights,type Scan,type ScanProgress} from './meeting-light-reader';
 import {readBadgeNames} from './meeting-ocr';
+import {splitBySource} from './source-voice-reader';
+import {collective} from './src/lib/source-voices';
 import './meeting-lights.css';
 
 function detectedNames(scan:Scan|null) {
@@ -48,7 +50,7 @@ export function useRecordingSpeakers(file:File|null,player:RefObject<HTMLMediaEl
     </button>
     {current&&<label><input type="checkbox" checked={current.enabled} disabled={busy}
       onChange={e=>setSelection({...current,enabled:e.target.checked})}/>
-      名札 {current.scan.labels.filter(l=>l.name).length}件を使用</label>}
+      {current.scan.result?'発言元別の話者識別 '+current.scan.result.sources.length+'件':'名札 '+current.scan.labels.filter(l=>l.name).length+'件を使用'}</label>}
     {active&&editing===file&&createPortal(<LightDialog file={file} duration={video.duration}
       position={player.current?.currentTime??0} cached={current?.scan??null}
       close={()=>setEditing(null)} apply={scan=>{setSelection({file,scan,enabled:true});setEditing(null);}}/>,document.body)}
@@ -90,19 +92,37 @@ function LightDialog({file,duration,position,close,apply,cached}:{
       abort.current=null;setProgress(null);
     }
   }
+  async function separate() {
+    if(!scan||abort.current||invalid||!count)return;
+    const labels=scan.labels.map(label=>({...label,name:names.get(label.id)?.trim()}));
+    const controller=new AbortController();
+    abort.current=controller;
+    setError('');
+    const update=(message:string,fraction:number)=>setProgress({message,done:Math.round(fraction*100),total:100,time:0});
+    update('発言元を確認中',0);
+    try {
+      const reuse=scan.result&&labels.every((l,i)=>l.name===(scan.labels[i].name??''));
+      const result=reuse?scan.result:await splitBySource(file,{...scan,labels},controller.signal,update);
+      controller.signal.throwIfAborted();
+      apply({...scan,labels,result});
+    } catch(e){
+      if(!controller.signal.aborted)setError(e instanceof Error?e.message:'話者を識別できませんでした。');
+    } finally {
+      abort.current=null;setProgress(null);
+    }
+  }
   function cancel() {
     abort.current?.abort();
     close();
   }
   return <div className="meeting-lights" onDrop={e=>{e.preventDefault();e.stopPropagation();}}>
     <Modal wide title="録画の発言者を優先" onClose={cancel} footer={<>
-      {scan&&<button onClick={()=>{setScan(null);setNames(new Map());}}>条件に戻る</button>}
+      {scan&&!progress&&<button onClick={()=>{setScan(null);setNames(new Map());}}>条件に戻る</button>}
       {!scan&&!progress&&cached&&<button onClick={()=>{setScan(cached);setNames(detectedNames(cached));setError('');}}>前回の結果</button>}
       <button onClick={cancel}>{progress?'解析を中止':'キャンセル'}</button>
       {!scan&&!progress&&<button className="meeting-generate" onClick={()=>void analyse()}>録画を解析</button>}
-      {scan&&scan.labels.length>0&&<button className="meeting-generate" disabled={invalid||!count}
-        onClick={()=>apply({...scan,labels:scan.labels.map(label=>({...label,name:names.get(label.id)?.trim()}))})}>
-        {count}件を文字起こしに使用</button>}
+      {scan&&!progress&&scan.labels.length>0&&<button className="meeting-generate" disabled={invalid||!count}
+        onClick={()=>void separate()}>発言元ごとに話者を識別して使用</button>}
     </>}>
       {!scan&&!progress&&<>
         <div className="ml-tint" role="group" aria-label="名札の背景色">
@@ -119,25 +139,27 @@ function LightDialog({file,duration,position,close,apply,cached}:{
         <p>対象は録画内で背景が点灯する白文字の名札です。画像はこのブラウザー内で処理します。</p>
       </>}
       {progress&&<div role="status">
-        <strong>{progress.ocr?'話者名を読み取り中':'名札を検出中　'+clock(progress.time)}</strong>
+        <strong>{progress.message??(progress.ocr?'話者名を読み取り中':'名札を検出中　'+clock(progress.time))}</strong>
         <progress max={progress.total||1} value={progress.total?progress.done:undefined}/>
-        {progress.total>0&&<span>{Math.floor(100*progress.done/progress.total)}%　{progress.done} / {progress.total}</span>}
+        {progress.message&&<span>{progress.done}%</span>}
+        {!progress.message&&progress.total>0&&<span>{Math.floor(100*progress.done/progress.total)}%　{progress.done} / {progress.total}</span>}
       </div>}
       {error&&<p role="alert">{error}</p>}
-      {scan&&<div className="ml-summary">
+      {scan&&!progress&&<div className="ml-summary">
         <span>解析範囲　{clock(scan.range.start)} ～ {clock(scan.range.end)}　{scan.tint==='blue'?'青・紫':'緑'}</span>
-        {scan.ambiguous>0&&<span>複数点灯で除外　{scan.ambiguous}フレーム</span>}
+        {scan.ambiguous>0&&<span>複数点灯・判定保留　{scan.ambiguous}フレーム</span>}
       </div>}
       {scan&&!scan.labels.length&&<p role="status">単独で点灯した名札を特定できませんでした。元の話者を維持します。</p>}
-      {scan&&scan.labels.length>0&&<>
+      {scan&&!progress&&scan.labels.length>0&&<>
         {scan.ocrFailed&&<p role="alert">名前の読み取りを完了できませんでした。空欄は手動で設定できます。</p>}
         <div className="ml-summary"><strong>名札候補 {scan.labels.length}件</strong><span>設定済み {count}件</span></div>
-        <p>発言区間の60%以上で単独点灯した名前を優先。空欄は割り当てません。</p>
+        <p>端末内で発言元別に話者を識別します。初回はモデル等を約120 MB取得します。</p>
         <div className="ml-list">
           {scan.labels.map((label,i)=><div className="ml-label" key={label.id}>
             <span className="ml-image">{label.image?<img alt={'名札候補 '+(i+1)} src={label.image}/>:'名札候補 '+(i+1)}</span>
             <span>初回 {clock(label.at)}<br/>点灯 {label.seconds.toFixed(1)}秒</span>
             <div className="ml-bind">
+              {collective(names.get(label.id)??'')&&<strong>グループ</strong>}
               <input aria-label={'名札'+(i+1)+'の話者名・会場名'} placeholder="要確認　話者名・会場名" maxLength={100}
                 value={names.get(label.id)??''} onChange={e=>setNames(new Map(names).set(label.id,e.target.value))}/>
             </div>

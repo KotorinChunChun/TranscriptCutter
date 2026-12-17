@@ -9,7 +9,7 @@ export const bundledServerRelease=Object.freeze({
 });
 export const sha256=data=>createHash('sha256').update(data).digest('hex');
 export const requiredWebAssets=Object.freeze([
- '/index.html','/app.js','/app.css','/browser-whisper-worker.js','/browser-haas-worker.js',
+ '/index.html','/app.js','/app.css','/browser-whisper-worker.js','/browser-haas-worker.js','/source-voice-worker.js',
  ...['HAAS-LICENSE','HAAS-NOTICE','NEMOTRON-MODEL-LICENSE','ONNXRUNTIME-LICENSE','SILERO-LICENSE','TRANSFORMERS-LICENSE'].map(name=>'/licenses/local-asr/'+name),
 ]);
 export function verifyServerRelease(receipt,bytes){

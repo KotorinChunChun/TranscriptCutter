@@ -30,18 +30,19 @@ export function BrowserRecognition({active,onTransfer,onMeeting,onActivity,sourc
  const engine=useRef(new BrowserWhisper()).current,haasEngine=useRef(new BrowserHaas()).current,controller=useRef<AbortController|null>(null),player=useRef<HTMLMediaElement>(null),sourceFile=useRef(restored?.file??null);
  const [modelId,setModelId]=useState(()=>{const id=loadSpeechPreferences('http://browser-whisper.local/').modelId;return id===browserHaasModel.id||browserWhisperModels.some(m=>m.id===id)?id:'tiny';}),[installed,setInstalled]=useState<Record<string,boolean>>({}),[working,setWorking]=useState(false),[installing,setInstalling]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const [devices,setDevices]=useState(()=>loadSpeechPreferences('http://browser-whisper.local/').devices),[gpu,setGpu]=useState<WhisperGpuStatus>({available:false,reason:'確認中'}),[checkingGpu,setCheckingGpu]=useState(true);
- const [diarize,setDiarize]=useState(()=>loadSpeechPreferences('http://browser-whisper.local/').mode==='nemotron'),[nemotronInstalled,setNemotronInstalled]=useState<boolean|null>(null),[nemotronCached,setNemotronCached]=useState(false);
+ const [preferDiarize,setDiarize]=useState(()=>loadSpeechPreferences('http://browser-whisper.local/').mode==='nemotron'),[nemotronInstalled,setNemotronInstalled]=useState<boolean|null>(null),[nemotronCached,setNemotronCached]=useState(false);
  const deviceFor=(id:string)=>id===browserHaasModel.id?'wasm':resolveWhisperDevice(devices[id],gpu,browserWhisperModels.find(m=>m.id===id)?.devices);
  const [cached,setCached]=useState<Record<string,boolean>>({}),[deleting,setDeleting]=useState(''),[operationModel,setOperationModel]=useState('');
  const [file,setFile]=useState<File|null>(restored?.file??null),[url,setUrl]=useState(()=>restored?.file?URL.createObjectURL(restored.file):''),[job,setJob]=useState<Job|null>(()=>restored?.data.job?{...restored.data.job,...(['running','queued'].includes(restored.data.job.status)?{status:'interrupted',phase:'interrupted'}:{})}:null),[rawSegments,setSegments]=useState<Segment[]>(restored?.data.segments??[]),[now,setNow]=useState(Date.now());
  const range=useRecognitionRange(file,restored?.data.range);
  const recording=useRecordingSpeakers(file,player,active,working,restored?.data.recording);
+ const diarize=preferDiarize&&!recording.prior?.result;
  const segments=useMemo(()=>prioritizeSpeakers(rawSegments,recording.prior),[rawSegments,recording.prior]);
  const snapshot=useMemo(()=>({range:range.value,job,segments:rawSegments,recording:recording.saved}),[range.value,job,rawSegments,recording.saved]);useWorkspaceSave('browser-recognition',snapshot,file);
  const rangeSeek=useMediaRangeSeek(file,player,range,working);
  const haasSelected=modelId===browserHaasModel.id,whisperModel=browserWhisperModels.find(m=>m.id===modelId),model=haasSelected?browserHaasModel:whisperModel!,position=recognitionProgress(job),estimate=finishEstimate(job,now);
  const stopEngines=()=>{engine.stop();haasEngine.stop();};
- const savePreferences=(id=modelId,nextDevices=devices,nextDiarize=diarize)=>saveSpeechPreferences('http://browser-whisper.local/',{modelId:id,mode:nextDiarize?'nemotron':'none',devices:nextDevices});
+ const savePreferences=(id=modelId,nextDevices=devices,nextDiarize=preferDiarize)=>saveSpeechPreferences('http://browser-whisper.local/',{modelId:id,mode:nextDiarize?'nemotron':'none',devices:nextDevices});
  const supported=typeof Worker!=='undefined'&&typeof WebAssembly!=='undefined'&&typeof OfflineAudioContext!=='undefined'&&!!globalThis.caches;
  const check=async()=>{
   const [states,haasReady,haasCached,nemotronReady,nemotronPartial]=await Promise.all([
@@ -162,7 +163,7 @@ export function BrowserRecognition({active,onTransfer,onMeeting,onActivity,sourc
 </tr>
 </tbody></table></div>
 {haasSelected&&<div className="browser-speaker-options">
- <label><span>話者識別</span><select aria-label="ローカルの話者識別" value={diarize?'nemotron':'none'} disabled={working||!supported} onChange={event=>selectDiarization(event.target.value==='nemotron')}><option value="none">話者識別なし</option><option value="nemotron">Nemotron 3 Diarization</option></select></label>
+ {recording.prior?.result?<strong>発言元別に話者識別済み</strong>:<label><span>話者識別</span><select aria-label="ローカルの話者識別" value={diarize?'nemotron':'none'} disabled={working||!supported} onChange={event=>selectDiarization(event.target.value==='nemotron')}><option value="none">話者識別なし</option><option value="nemotron">Nemotron 3 Diarization</option></select></label>}
  <div className="browser-auxiliary-model"><div><strong>Nemotron 3 Diarization</strong><span className="browser-model-state" title="話者識別を選択した場合だけ使用する補助モデルです。音源分離は行いません。">モデル本体 約106 MB・{working&&operationModel==='aux-nemotron'?deleting?'削除中':'導入中':nemotronInstalled?'導入済み':nemotronCached?'一部保存':nemotronInstalled===false?'未導入':'確認中'}</span></div><button className="primary-action" aria-label="Nemotron 3 Diarizationを導入" disabled={working||!supported||nemotronInstalled===true} onClick={()=>void installHaas('nemotron')}>導入</button><button className="danger-action" aria-label="Nemotron 3 Diarizationを削除" disabled={working||!nemotronCached} onClick={()=>void removeHaas('nemotron')}>削除</button></div>
 </div>}
 <p role="status" className="browser-model-message">{message}</p></div></section>

@@ -13,6 +13,7 @@ export type Report = {
   rows: Utterance[];
   instruction: string;
   summary?: Summary;
+  speakerParents?:Record<string,string>;
 };
 
 function span(value: Span): Span {
@@ -60,6 +61,10 @@ export function readMeeting(raw: string): Report {
   const rows: Utterance[] = value.rows.map(utterance);
   if (rows.some((row, i) => row.end > value.duration || (i > 0 && row.start < rows[i - 1].start))) {
     throw Error('発言の時刻と会議の長さを確認してください。');
+  }
+  if(value.speakerParents!==undefined&&(!value.speakerParents||Array.isArray(value.speakerParents)||
+    typeof value.speakerParents!=='object'||Object.values(value.speakerParents).some(p=>typeof p!=='string'||!p.trim()||p.length>100))){
+    throw Error('話者の発言元を確認してください。');
   }
   const summary: Summary | undefined = value.summary;
   if (summary) {

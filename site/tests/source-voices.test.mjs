@@ -51,6 +51,7 @@ test('personal tiles remain flat unless a second independent voice is sustained'
    const v=infer(plan,[...base,...extra]);
    assert.ok(!v.tree&&v.voices.every(s=>s.speaker===person));
  }
+ assert.ok(!infer(plan,[[0,0,0,1200],[0,1,1200,2500]]).tree);
  const voices=infer(plan,[...base,[0,1,700,1200],[0,1,1900,2400]]);
  assert.ok(voices.tree&&voices.voices.some(v=>v.speaker===person+'-話者2'));
 });
@@ -69,4 +70,32 @@ test('local voices override mixed audio, shared VTT follows them and simultaneou
  assert.equal(meetingVtt(shared),segmentsToVtt(out));
  assert.equal(meetingFromVtt('会議',meetingVtt(shared)).rows[0].speaker,room+'-話者1');
  assert.equal(speakerStats(shared.rows).speakers.length,3);
+});
+
+import {speakerTree,renameMeetingSpeakers} from '../src/lib/meeting-speakers.ts';
+import {readMeeting} from '../src/lib/meeting.ts';
+test('tree groups only numbered child names and retains a renamed child across JSON restore',()=>{
+ const input=meetingFromSegments('会議',['会議室A-話者2','会議室A-話者1','営業部-話者1','個人-A']
+   .map((speaker,i)=>({start:i,end:i+1,text:'メモ',speaker})));
+ const group=r=>speakerTree(speakerStats(r.rows).speakers,r.speakerParents);
+ const tree=group(input);
+ assert.equal(tree.length,3);
+ assert.equal(tree[0].seconds,2);
+ assert.equal(tree[0].percent,50);
+ assert.deepEqual(tree[0].members.map(m=>m.label),['話者1','話者2']);
+ const renamed=renameMeetingSpeakers(input,new Set(['会議室A-話者1']),'進行役');
+ const saved=readMeeting(JSON.stringify(renamed));
+ assert.ok(group(saved).find(g=>g.parent==='会議室A').members.some(m=>m.label==='進行役'));
+ assert.ok(!group(saved).find(g=>g.parent==='個人'));
+});
+
+test('short simultaneous lights and uncertain speech never inherit a global voice number',()=>{
+ const input=[{id:1,start:4.1,end:4.16,text:'短い発言',speaker:'話者8'},
+   {id:2,start:8,end:9,text:'不確実',speaker:'話者8'},
+   {id:3,start:15,end:16,text:'範囲外',speaker:'既存'}];
+ const prior={lights,labels,range,result:{sources:[{...local,voices:[]}],ambiguous:[{start:9,end:10},{start:4,end:5}]}};
+ const rows=prioritizeSpeakers(input,prior);
+ assert.deepEqual(rows.map(r=>r.speaker),['同時点灯・要確認',room+'-話者不明','既存']);
+ assert.equal(rows[1].speakerNeedsReview,true);
+ assert.equal(rows[2],input[2]);
 });
