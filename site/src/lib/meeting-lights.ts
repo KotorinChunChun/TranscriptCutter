@@ -1,3 +1,4 @@
+import {sourceMatcher,type SourceResult} from './source-voices';
 import type {Segment} from '../../speech-client';
 import type {Report,Span} from './meeting';
 
@@ -155,13 +156,21 @@ function lightMatcher(lights:readonly Light[],names:ReadonlyMap<number,string>,r
   };
 }
 
-export type SpeakerPrior={lights:Light[];range:WindowTime;labels:{id:number;name?:string}[]};
+export type SpeakerPrior={result?:SourceResult;lights:Light[];range:WindowTime;labels:{id:number;name?:string}[]};
 
 // Keep the raw audio result intact for retries and for turning off visual priority.
 export function prioritizeSpeakers(segments:Segment[],prior:SpeakerPrior|null) {
   if(!prior)return segments;
   const match=lightMatcher(prior.lights,new Map(prior.labels.map(l=>[l.id,l.name??''])),prior.range);
+  const local=prior.result&&sourceMatcher(prior.result,prior.range);
   return segments.map(row=>{
+    if(local){
+      const resolved=local(row,match({...row,speaker:''}));
+      if(!resolved)return row;
+      return {...row,speaker:resolved.speaker,speakerIntervals:resolved.intervals,
+        speakerNeedsReview:resolved.review,speakerSource:'nameplate-local',speakerTimingSource:'nameplate-local',
+        speakerCandidates:[],speakerCoverage:undefined};
+    }
     const spans:Span[]=Array.isArray(row.speakerIntervals)?row.speakerIntervals:[];
     if(!spans.length) {
       const speaker=match({...row,speaker:row.speaker??''});
@@ -176,10 +185,18 @@ export function prioritizeSpeakers(segments:Segment[],prior:SpeakerPrior|null) {
   });
 }
 
-export function assignLights(report:Report,lights:readonly Light[],names:ReadonlyMap<number,string>,range?:WindowTime) {
+export function assignLights(report:Report,lights:readonly Light[],names:ReadonlyMap<number,string>,range?:WindowTime,result?:SourceResult) {
   const changes:{index:number;before:string;after:string;start:number}[]=[];
   const match=lightMatcher(lights,names,range);
+  const local=result&&range&&sourceMatcher(result,range);
   const rows=report.rows.map((row,index)=>{
+    if(local){
+      const resolved=local(row,match({...row,speaker:''}));
+      if(!resolved)return row;
+      const {speaker,intervals}=resolved;
+      if(speaker!==row.speaker)changes.push({index,before:row.speaker,after:speaker,start:row.start});
+      return {...row,speaker,intervals};
+    }
     const intervals=row.intervals.map(s=>({...s,speaker:match(s)}));
     if(intervals.length&&intervals.every((s,i)=>s.speaker===row.intervals[i].speaker))return row;
     const speaker=intervals.length?[...new Set(intervals.map(s=>s.speaker))].join(' / '):match(row);
