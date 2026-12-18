@@ -115,7 +115,7 @@ export function confirmedName(frames:readonly string[]) {
 }
 
 // Skip gaps without captions, and sample each overlapping time window only once.
-export function sampleWindows(rows:readonly WindowTime[],from:number,to:number):WindowTime[] {
+export function sampleWindows(rows:readonly WindowTime[],from:number,to:number,hz:2|10=2):WindowTime[] {
   const spans:WindowTime[]=[];
   for(const row of rows) {
     const start=Math.max(row.start,from),end=Math.min(row.end,to);
@@ -126,13 +126,20 @@ export function sampleWindows(rows:readonly WindowTime[],from:number,to:number):
   }
   const windows:WindowTime[]=[];
   for(const {start,end} of spans) {
-    const count=Math.ceil((end-start)*2);
-    if(windows.length+count>180000)throw Error('解析範囲を短くしてください。');
+    const count=Math.ceil((end-start)*hz);
+    if(windows.length+count>90000*hz)throw Error('解析範囲を短くしてください。');
     for(let i=0;i<count;i++)windows.push({
       start:start+(end-start)*i/count,end:start+(end-start)*(i+1)/count
     });
   }
   return windows;
+}
+
+
+// Before captions exist, a second tile may flash and disappear between two
+// identical observations. Sample the gaps too, not just known speaker changes.
+export function recordingWindows(range:WindowTime) {
+  return sampleWindows([range],range.start,range.end,10);
 }
 
 function lightMatcher(lights:readonly Light[],names:ReadonlyMap<number,string>,range?:WindowTime) {

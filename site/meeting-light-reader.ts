@@ -1,6 +1,6 @@
 import type {SourceResult} from './src/lib/source-voices';
 import {ALL_FORMATS,BlobSource,CanvasSink,Input} from 'mediabunny';
-import {badgeDetector,matchBadge,sampleWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
+import {badgeDetector,matchBadge,recordingWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
 
 type Label={name?:string;samples?:string[];id:number;image:string;at:number;seconds:number;count:number};
 export type Scan={result?:SourceResult;uncertain?:WindowTime[];ocrFailed?:boolean;labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
@@ -17,7 +17,7 @@ function thumbnail(image:ImageData,b:Badge) {
 
 export async function readLights(file:File,range:WindowTime,tint:Tint,
     signal:AbortSignal,progress:(p:ScanProgress)=>void):Promise<Scan> {
-  const windows=sampleWindows([range],range.start,range.end);
+  const windows=recordingWindows(range);
   if(!windows.length)throw Error('解析範囲を確認してください。');
   const lights:Light[]=[],groups:(Label&{badge:Badge})[]=[];
   let ambiguous=0;

@@ -155,7 +155,7 @@ export function sourceMatcher(result:SourceResult,range:WindowTime) {
     for(let i=lo;i<ambiguous.length&&ambiguous[i].start<row.end;i++){
       const w=ambiguous[i];
       const start=Math.max(w.start,row.start),end=Math.min(w.end,row.end);
-      if(end-start>=Math.min(.1,(row.end-row.start)/2))intervals.push({speaker:'同時点灯・要確認',start,end});
+      if(end-start+1e-8>=Math.min(.1,w.end-w.start,(row.end-row.start)/2))intervals.push({speaker:'同時点灯・要確認',start,end});
     }
     intervals.sort((a,b)=>a.start-b.start);
     const label=parents.has(fallback)?fallback+'-話者不明':fallback||'話者不明';
