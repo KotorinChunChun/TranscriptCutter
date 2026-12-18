@@ -1,3 +1,4 @@
+import {combineReview} from './meeting-review';
 import {sourceMatcher,type SourceResult} from './source-voices';
 import type {Segment} from '../../speech-client';
 import type {Report,Span} from './meeting';
@@ -168,7 +169,7 @@ export function prioritizeSpeakers(segments:Segment[],prior:SpeakerPrior|null) {
       const resolved=local(row,match({...row,speaker:''}));
       if(!resolved)return row;
       return {...row,speaker:resolved.speaker,speakerIntervals:resolved.intervals,
-        speakerNeedsReview:resolved.review,speakerSource:'nameplate-local',speakerTimingSource:'nameplate-local',
+        speakerReviewed:undefined,speakerReviewReason:undefined,...combineReview(row,resolved.flags),speakerSource:'nameplate-local',speakerTimingSource:'nameplate-local',
         speakerCandidates:[],speakerCoverage:undefined};
     }
     const spans:Span[]=Array.isArray(row.speakerIntervals)?row.speakerIntervals:[];
@@ -195,7 +196,8 @@ export function assignLights(report:Report,lights:readonly Light[],names:Readonl
       if(!resolved)return row;
       const {speaker,intervals}=resolved;
       if(speaker!==row.speaker)changes.push({index,before:row.speaker,after:speaker,start:row.start});
-      return {...row,speaker,intervals};
+      const {speakerReviewed:_,speakerReviewReason:__,...original}=row;
+      return {...original,speaker,intervals,...combineReview(row,resolved.flags)};
     }
     const intervals=row.intervals.map(s=>({...s,speaker:match(s)}));
     if(intervals.length&&intervals.every((s,i)=>s.speaker===row.intervals[i].speaker))return row;

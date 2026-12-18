@@ -14,6 +14,8 @@ import type {MeetingActions} from './meeting-transfer';
 import {readMeetingProject} from './src/lib/meeting-project';
 import {speakerTree} from './src/lib/meeting-speakers';
 import {Scissors,Save,Play,Pause,ChevronRight} from 'lucide-react';
+import {pendingTurns,reviewTurn} from './src/lib/meeting-review';
+import {TurnSpeakerDialog} from './meeting-turn-dialog';
 import './meeting.css';
 
 export type MeetingSource = {report: Report; media: File | null; local?: boolean; originalKey?:string; linkedMedia?: string; verified?:boolean};
@@ -202,6 +204,62 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   }
   const speaking=useSpeakingNames(player,url,active,stats.speakers);
   const audio=useSpeakerAudio(player,stats.speakers);
+  const [onlyReview,setOnlyReview]=useState(false);
+  const [turn,setTurn]=useState<number|null>(null);
+  const pending=useMemo(()=>pendingTurns(rows),[rows]);
+  const [focusRow,setFocusRow]=useState<number|null>(null);
+  const clip=useRef<()=>void>(()=>{});
+  useEffect(()=>()=>clip.current(),[url,active]);
+  function listen(index:number){
+    const video=player.current;
+    if(!video)return;
+    clip.current();
+    video.pause();
+    if(audio.selection.solo||audio.selection.muted.size)audio.reset();
+    const {start,end}=rows[index];
+    let frame=0;
+    function stop(){
+      cancelAnimationFrame(frame);
+      video!.removeEventListener('pause',stop);
+      video!.removeEventListener('timeupdate',check);
+      clip.current=()=>{};
+    }
+    function check(){
+      if(video!.seeking)return;
+      if(video!.currentTime>=end||video!.currentTime<start-.05){
+        stop();video!.pause();
+        if(video!.currentTime>=end&&video!.currentTime<end+.3)video!.currentTime=end;
+      }
+    }
+    function tick(){
+      frame=requestAnimationFrame(tick);
+      check();
+    }
+    clip.current=stop;
+    video.currentTime=start;
+    setTime(start);setCursor(index);
+    void video.play().then(()=>{
+      if(clip.current!==stop||video.paused)return;
+      video.addEventListener('pause',stop);
+      video.addEventListener('timeupdate',check);
+      tick();
+    }).catch(()=>{if(clip.current===stop){stop();setError('区間を再生できませんでした。');}});
+  }
+  function goReview(index:number) {
+    clip.current();
+    player.current?.pause();
+    if(player.current)player.current.currentTime=rows[index].start;
+    setTime(rows[index].start);setCursor(index);setFocusRow(index);
+    setTab(3);
+  }
+  useLayoutEffect(()=>{
+    if(focusRow===null)return;
+    reveal(focusRow);
+    setFocusRow(null);
+  },[focusRow]);
+  function accept(next:Report){
+    setUndo(report);onReport(next);setTurn(null);
+  }
   function editSpeaker(name:string) {
     player.current?.pause();
     setEditing(name);
@@ -234,9 +292,10 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   useLayoutEffect(()=>{
     highlight.current=[];
     list.current?.scrollTo(0,0);
-  },[tab,narrow]);
+  },[tab,narrow,onlyReview]);
 
   function seek(at: number) {
+    clip.current();
     setTime(at);
     if (player.current) {
       player.current.currentTime = at;
@@ -245,7 +304,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   }
   function jump(index:number) {
     seek(rows[index].start);
-    setQuery('');setCursor(-1);setNarrow(false);
+    setQuery('');setCursor(-1);setNarrow(false);setOnlyReview(false);
     setTab(3);
   }
   async function generate() {
@@ -293,14 +352,20 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   const stamp = (i:number) => <div className="meeting-source"><button className="meeting-stamp" onClick={() => jump(i)}>
     <Clock3 size={16}/>{clock(rows[i].start)}</button><span>{names(i)}</span></div>;
   const mapped=useMemo(()=>rows.map((row,index)=>({row,index,start:row.start,end:row.end})),[rows]);
+  const scope=useMemo(()=>onlyReview?mapped.filter(item=>item.row.speakerNeedsReview):mapped,[mapped,onlyReview]);
   const term=query.trim().toLowerCase();
-  const matches=useMemo(()=>term?mapped.filter(({row})=>(row.speaker+' '+row.text).toLowerCase().includes(term)):[],[mapped,term]);
-  const filtered=narrow&&term?matches:mapped;
+  const matches=useMemo(()=>term?scope.filter(({row})=>(row.speaker+' '+row.text).toLowerCase().includes(term)):[],[scope,term]);
+  const filtered=narrow&&term?matches:scope;
+  const queue=useMemo(()=>filtered.filter(item=>item.row.speakerNeedsReview),[filtered]);
+  function nextReview(){
+    const item=queue.find(item=>cursor<0?item.end>time:item.index>cursor)??queue[0];
+    if(item)goReview(item.index);
+  }
   const timed=useMemo(()=>buildTimedItemIndex(filtered),[filtered]);
   function nextResult() {
     if(!matches.length)return;
     const next=matches.find(item=>item.index>cursor)??matches[0];
-    setCursor(next.index);
+    clip.current();setCursor(next.index);
     setTime(next.start);
     if(player.current)player.current.currentTime=next.start;
     reveal(next.index);
@@ -308,13 +373,20 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   const notes = tab === 0 ? summary?.notes : summary?.custom;
   const transcript=useMemo(()=>tab!==3?null:filtered.map(({row,index},i)=>{
     const prev=filtered[i-1];
-    const repeat=prev&&prev.index===index-1&&prev.row.speaker===row.speaker;
+    const repeat=!row.speakerNeedsReview&&prev&&prev.index===index-1&&prev.row.speaker===row.speaker;
     return <article key={index} data-row={index} className="meeting-turn">
       {!repeat&&<strong>{row.speaker}</strong>}
       <button className="meeting-stamp" aria-label={clock(row.start)+' '+row.speaker} onClick={()=>seek(row.start)}>{clock(row.start)}</button>
+      {row.speakerNeedsReview?<span className="turn-flag">要確認 · {row.speakerReviewReason}</span>:
+        row.speakerReviewed&&<span className="turn-done">確認済み</span>}
       <p>{row.text}</p>
+      <div className="turn-actions">
+        {url&&<button onClick={()=>listen(index)}>区間再生</button>}
+        <button disabled={!!progress} onClick={()=>{player.current?.pause();setTurn(index);}}>話者を訂正</button>
+        {row.speakerNeedsReview&&<button disabled={!!progress} onClick={()=>accept(reviewTurn(report,index))}>確認済みにする</button>}
+      </div>
     </article>;
-  }),[filtered,tab]);
+  }),[filtered,tab,url,report,progress,audio.selection]);
   useLayoutEffect(()=>{
     const pane=list.current;
     if(tab!==3||!active||!pane)return;
@@ -327,6 +399,7 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
   },[active,tab,time,timed,pane]);
 
   return <>
+    {turn!==null&&active&&<TurnSpeakerDialog report={report} index={turn} close={()=>setTurn(null)} save={accept}/>}
     {editing!==null&&active&&<SpeakerDialog report={report} initialName={editing} close={()=>setEditing(null)} save={next=>{
       setUndo(report);onReport(next);setEditing(null);
     }}/>}
@@ -377,6 +450,21 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
             <button disabled={!!progress} aria-haspopup="dialog" onClick={()=>editSpeaker('')}><Pencil size={16}/>話者名の変更・統合</button>
             {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}><Undo2 size={16}/>変更を戻す</button>}
             {!url&&<span>{clock(time)} / {clock(duration)}</span>}</div>
+        {pending.length>0&&<div className="review-track">
+          <button onClick={()=>{
+            setQuery('');setNarrow(false);setOnlyReview(true);
+            goReview((pending.find(item=>item.row.end>time)??pending[0]).index);
+          }}>要確認 {pending.length}件</button>
+          <button className="meeting-lane" aria-label="要確認の発言位置" onClick={e=>{
+            const rect=e.currentTarget.getBoundingClientRect();
+            const at=e.detail?(e.clientX-rect.left)/rect.width*duration:time;
+            const hit=pending.find(({row})=>row.end>at-duration/rect.width*2)??pending[0];
+            setOnlyReview(true);setNarrow(false);setQuery('');goReview(hit.index);
+          }}>
+            {pending.map(({row,index})=><span key={index} style={{left:row.start/duration*100+'%',width:(row.end-row.start)/duration*100+'%'}}/>)}
+            <i aria-hidden="true" style={{left:'clamp(3px, '+(time/duration*100)+'%, 100% - 3px)'}}/>
+          </button>
+        </div>}
         <div className="meeting-tracks">
           {tree.map(({parent,members,seconds,percent})=><div
             key={parent?'source:'+parent:'voice:'+members[0].speaker.name}
@@ -428,6 +516,13 @@ function Meeting({source, active, onReport, onBusy, openButton,actions}: {
           {term&&<span role="status">{matches.length}件</span>}
           <button disabled={!matches.length} onClick={nextResult}>次へジャンプ</button>
           <button aria-pressed={narrow} disabled={!term} onClick={()=>setNarrow(!narrow)}>{narrow?'絞り込み解除':'絞り込み'}</button>
+        </div>}
+        {tab===3&&(pending.length>0||onlyReview||undo)&&<div className="meeting-search turn-filter">
+          {(pending.length>0||onlyReview)&&<>
+            <button aria-pressed={onlyReview} onClick={()=>{setOnlyReview(!onlyReview);setCursor(-1);}}>要確認のみ（{pending.length}）</button>
+            <button disabled={!queue.length} onClick={nextReview}>次の要確認へ</button>
+          </>}
+          {undo&&<button disabled={!!progress} onClick={()=>{onReport(undo);setUndo(null);}}>元に戻す</button>}
         </div>}
         <div className="meeting-list" ref={list}>
           {tab!==3 && !summary && <p>「要約を作成」で会議のメモと今後のタスクをまとめます。</p>}

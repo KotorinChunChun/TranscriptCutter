@@ -1,8 +1,9 @@
+import {reviewFields,type Review} from './meeting-review';
 import type {Segment} from '../../speech-client';
 import {parseVtt,serializeVtt} from './vtt';
 
 export type Span = {start: number; end: number; speaker: string};
-export type Utterance = Span & {text: string; intervals: Span[]};
+export type Utterance = Span & Review & {text: string; intervals: Span[]};
 export type Note = {title: string; detail: string; source: number};
 export type Task = {title: string; owner: string; due: string; source: number};
 export type Summary = {notes: Note[]; tasks: Task[]; custom: Note[]};
@@ -30,13 +31,13 @@ function utterance(value: Utterance): Utterance {
   const intervals = value.intervals.map(span).map(item => ({
     ...item, start: Math.max(item.start, row.start), end: Math.min(item.end, row.end)
   })).filter(item => item.end > item.start);
-  return {...row, text: value.text, intervals};
+  return {...row, text: value.text, intervals,...reviewFields(value)};
 }
 
 export function meetingFromSegments(title: string, segments: readonly Segment[], duration = 0): Report {
   const rows = segments.filter(s => s.text?.trim()).map(s => utterance({
     start: s.start, end: s.end, text: s.text, speaker: s.speaker || '話者不明',
-    intervals: Array.isArray(s.speakerIntervals) ? s.speakerIntervals : []
+    ...reviewFields(s),intervals: Array.isArray(s.speakerIntervals) ? s.speakerIntervals : []
   })).sort((a, b) => a.start - b.start);
   if (!rows.length) throw Error('文字起こし結果が空です。');
   return {format: 'tc-meeting-1', title, instruction: '', rows,

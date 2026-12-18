@@ -1,3 +1,4 @@
+import {localReview} from './meeting-review';
 import type {Light,WindowTime} from './meeting-lights';
 import type {Span} from './meeting';
 
@@ -159,14 +160,8 @@ export function sourceMatcher(result:SourceResult,range:WindowTime) {
     intervals.sort((a,b)=>a.start-b.start);
     const label=parents.has(fallback)?fallback+'-話者不明':fallback||'話者不明';
     const speaker=intervals.length?[...new Set(intervals.map(s=>s.speaker))].join(' / '):label;
-    let latest:Span|undefined;
-    const review=!intervals.length||intervals.some(s=>{
-      if(s.speaker.endsWith('話者不明')||s.speaker==='同時点灯・要確認')return true;
-      if(latest&&s.start<latest.end&&s.speaker!==latest.speaker)return true;
-      if(!latest||latest.end<s.end)latest=s;
-      return false;
-    });
-    return {speaker,intervals,review};
+    const flags=localReview(intervals);
+    return {speaker,intervals,review:flags.speakerNeedsReview,flags};
   };
 }
 
