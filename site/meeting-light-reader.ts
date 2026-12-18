@@ -1,6 +1,6 @@
 import type {SourceResult} from './src/lib/source-voices';
 import {ALL_FORMATS,BlobSource,CanvasSink,Input} from 'mediabunny';
-import {badgeDetector,matchBadge,recordingWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
+import {adaptiveBadgeDetector,sampleSlot,matchBadge,recordingWindows,type Badge,type Light,type Tint,type WindowTime} from './src/lib/meeting-lights';
 
 type Label={name?:string;samples?:string[];id:number;image:string;at:number;seconds:number;count:number};
 export type Scan={result?:SourceResult;uncertain?:WindowTime[];ocrFailed?:boolean;labels:Label[];lights:Light[];range:WindowTime;tint:Tint;ambiguous:number};
@@ -19,7 +19,7 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
     signal:AbortSignal,progress:(p:ScanProgress)=>void):Promise<Scan> {
   const windows=recordingWindows(range);
   if(!windows.length)throw Error('解析範囲を確認してください。');
-  const lights:Light[]=[],groups:(Label&{badge:Badge})[]=[];
+  const lights:Light[]=[],groups:(Label&{badge:Badge;lastFrame:number})[]=[];
   let ambiguous=0;
   const uncertain:WindowTime[]=[];
   function skip(win:WindowTime) {
@@ -44,7 +44,7 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
     canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     if(!ctx)throw Error('映像の解析を開始できません。');
-    const detect=badgeDetector(width,height,tint);
+    const detect=adaptiveBadgeDetector(width,height,tint);
     let done=0,last=0;
     const samples=windows.map(w=>(w.start+w.end)/2);
     for await(const frame of sink.canvasesAtTimestamps(samples)) {
@@ -63,14 +63,17 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
             let group=match==='new'?undefined:groups[match];
             if(!group) {
               if(groups.length>=400)throw Error('候補が多すぎます。解析時間を短くするか、点灯色を変更してください。');
-              group={badge,id:groups.length,image:thumbnail(image,badge),at:samples[done-1],seconds:0,count:0};
+              group={badge,lastFrame:-Infinity,id:groups.length,image:thumbnail(image,badge),at:samples[done-1],seconds:0,count:0};
               groups.push(group);
             }
-            // Retain the first, second and a later independent observation, not every frame.
-            if(group.count===1)group.samples=[thumbnail(image,badge)];
-            if(group.count>=2&&(group.count&(group.count-1))===0)group.samples![1]=thumbnail(image,badge);
+            // A low-frame-rate recording may return the same frame repeatedly.
+            if(group.lastFrame!==frame.timestamp){
+              const slot=sampleSlot(group.count);
+              if(slot>=0)(group.samples??=[])[slot]=thumbnail(image,badge);
+              group.lastFrame=frame.timestamp;
+              group.count++;
+            }
             group.seconds+=win.end-win.start;
-            group.count++;
             const previous=lights.at(-1);
             if(previous?.id===group.id&&previous.end===win.start)previous.end=win.end;
             else lights.push({...win,id:group.id});
@@ -86,7 +89,7 @@ export async function readLights(file:File,range:WindowTime,tint:Tint,
     signal.throwIfAborted();
     if(done!==windows.length)throw Error('録画を最後まで読み取れませんでした。');
     const labels=groups.filter(g=>g.count>=2).sort((a,b)=>b.seconds-a.seconds)
-      .map(({badge,...label})=>label);
+      .map(({badge,lastFrame,...label})=>label);
     return {labels,lights,uncertain,ambiguous,range,tint};
   } finally {
     signal.removeEventListener('abort',stop);

@@ -1,5 +1,5 @@
 import {createWorker,OEM,PSM,type Worker} from 'tesseract.js';
-import {badgeRaster,badgeName,agreedName,confirmedName} from './src/lib/meeting-lights';
+import {badgeRaster,badgeName,agreedName,confirmedName,readWithRetry} from './src/lib/meeting-lights';
 import type {Scan,ScanProgress} from './meeting-light-reader';
 
 // Only the small detected nameplate enters the worker. Normalize white type on a tinted
@@ -59,8 +59,8 @@ export async function readBadgeNames(scan:Scan,signal:AbortSignal,progress:(stat
       advance(++done);
     }
     async function readFrames(engine:Worker,sources:string[]) {
-      const frames:string[]=[];
-      for(const src of sources) {
+      return readWithRetry(sources,async src=>{
+        signal.throwIfAborted();
         const readings:string[]=[];
         for(const height of [60,40,80]) {
           const canvas=await lineImage(src,height);
@@ -69,9 +69,8 @@ export async function readBadgeNames(scan:Scan,signal:AbortSignal,progress:(stat
           readings.push(badgeName(data.text,data.confidence));
           if(agreedName(readings))break;
         }
-        frames.push(agreedName(readings));
-      }
-      return frames;
+        return agreedName(readings);
+      });
     }
   } catch {
     signal.throwIfAborted();

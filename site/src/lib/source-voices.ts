@@ -61,6 +61,18 @@ export function copySource(plan:SourcePlan,target:Float32Array,audio:Float32Arra
 // Nemotron returns 8 independent probabilities every 10 ms. Keep simultaneous
 // turns rather than picking the largest probability at each frame.
 type Run=WindowTime & {channel:number;clear:number};
+// A short dip is eligible only between two observations of the same voice
+// within this uninterrupted tile. A competing voice or silence vetoes it.
+function continuousVoice(probs:Float32Array,first:number,channel:number,from:number,to:number) {
+  if(to-from>45)return false;
+  for(let k=from;k<to;k++) {
+    const at=(first+k)*8,own=probs[at+channel];
+    if(!(own>=.20))return false;
+    for(let j=0;j<8;j++)if(j!==channel&&probs[at+j]>own-.08)return false;
+  }
+  return true;
+}
+
 export function sourceVoices(plan:SourcePlan,probs:Float32Array):LocalVoices {
   if(probs.length!==Math.floor(plan.samples/160)*8)throw Error('話者分離の時間軸が一致しません。');
   const group=collective(plan.name);
@@ -74,6 +86,15 @@ export function sourceVoices(plan:SourcePlan,probs:Float32Array):LocalVoices {
       for(let k=0;k<=length;k++) {
         const at=(first+k)*8;
         const active=k<length&&probs[at+c]>=threshold;
+        // Keep the existing 100 ms tolerance. For longer gaps wait for
+        // the next active frame before deciding whether to join the runs.
+        const gap=k-last-1;
+        if(start>=0&&(k===length||active&&gap>10&&
+          (!group||!continuousVoice(probs,first,c,last+1,k)))) {
+          const begin=piece.start+start/100,end=Math.min(piece.end,piece.start+(last+1)/100);
+          if(end-begin>=.14)runs.push({start:begin,end,channel:c,clear:clear/100});
+          start=-1;clear=0;
+        }
         if(active) {
           if(start<0)start=k;
           last=k;
@@ -82,11 +103,6 @@ export function sourceVoices(plan:SourcePlan,probs:Float32Array):LocalVoices {
             for(let j=0;j<8;j++)if(j!==c&&probs[at+j]>.25){alone=false;break;}
             if(alone)clear++;
           }
-        }
-        if(start>=0&&(k===length||k-last>10)) {
-          const begin=piece.start+start/100,end=Math.min(piece.end,piece.start+(last+1)/100);
-          if(end-begin>=.14)runs.push({start:begin,end,channel:c,clear:clear/100});
-          start=-1;clear=0;
         }
       }
     }

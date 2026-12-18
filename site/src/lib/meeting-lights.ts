@@ -8,6 +8,12 @@ export type Badge={x:number;y:number;w:number;h:number;mask:Uint8Array;ink:numbe
 export type WindowTime={start:number;end:number};
 export type Light=WindowTime & {id:number};
 
+function tinted(r:number,g:number,b:number,tint:Tint) {
+  return tint==='blue'
+    ? b>=96&&b-r>=30&&b-g>=26&&Math.abs(r-g)<54
+    : g>=85&&g-r>=35&&g-b>=20;
+}
+
 // Reuse the component buffers while scanning long recordings.
 export function badgeDetector(width:number,height:number,tint:Tint) {
   const pixels=width*height;
@@ -18,10 +24,7 @@ export function badgeDetector(width:number,height:number,tint:Tint) {
     const badges:Badge[]=[];
     for(let i=0,p=0;i<pixels;i++,p+=4) {
       const r=data[p],g=data[p+1],b=data[p+2];
-      const colored=tint==='blue'
-        ? b>=96&&b-r>=30&&b-g>=26&&Math.abs(r-g)<54
-        : g>=85&&g-r>=35&&g-b>=20;
-      flags[i]=colored?1:0;
+      flags[i]=tinted(r,g,b,tint)?1:0;
     }
     function visit(i:number,n:number) {
       if(flags[i]){flags[i]=0;queue[n++]=i;}
@@ -41,11 +44,92 @@ export function badgeDetector(width:number,height:number,tint:Tint) {
       const w=right-x+1,h=bottom-y+1;
       if(h<8||h>Math.max(28,height*.085)||w<h*1.3||w>width*.55||size<w*h*.48)continue;
       if(!plausibleBadge(w,h,height))continue;
+      // A striped background can split a continuous room turn. For sparse
+      // components require a coloured rim, allowing rounded corners.
+      if(size<w*h*.65) {
+        let rim=0;
+        for(let j=0;j<size;j++) {
+          const col=queue[j]%width,row=(queue[j]/width)|0;
+          if(col===x||col===right||row===y||row===bottom)rim++;
+        }
+        if(rim<(2*w+2*h-4)*.55)continue;
+      }
       const badge=lettering(data,width,x,y,w,h);
       if(hasText(badge))badges.push(badge);
     }
     return badges;
   };
+}
+
+// Count tinted pixels on a sparse grid between detailed scans. Keep monitoring
+// the entire picture: even an unseen second tile can flash between two anchors.
+export function adaptiveBadgeDetector(width:number,height:number,tint:Tint) {
+  const detect=badgeDetector(width,height,tint);
+  const step=Math.max(2,Math.floor(height*.013/3));
+  const cols=Math.ceil(width/step);
+  const tile=3,blocks=Math.ceil(cols/tile);
+  const counts=new Uint8Array(blocks*Math.ceil(height/(step*tile)));
+  const baseline=new Uint8Array(counts.length);
+  let previous:Badge[]=[],untilScan=0;
+  function probe(data:Uint8ClampedArray) {
+    counts.fill(0);
+    for(let y=0,row=0;y<height;y+=step,row++) {
+      const offset=Math.floor(row/tile)*blocks;
+      for(let x=0,p=y*width*4;x<width;x+=step,p+=4*step) {
+        const r=data[p],g=data[p+1],b=data[p+2];
+        if(tinted(r,g,b,tint))counts[offset+Math.floor(x/(step*tile))]++;
+      }
+    }
+  }
+  function changed(data:Uint8ClampedArray) {
+    // Hysteresis avoids rescanning on a single noisy edge pixel.
+    for(let i=0;i<counts.length;i++)
+      if(counts[i]>=5&&baseline[i]<=2||baseline[i]>=5&&counts[i]<=2)return true;
+    // A name may change in place without moving the coloured rectangle.
+    for(const b of previous){
+      const now=lettering(data,width,b.x,b.y,b.w,b.h);
+      if(!hasText(now)||!sameBadge(b,now))return true;
+    }
+    return false;
+  }
+  const scan=(data:Uint8ClampedArray)=>{
+    if(data.length!==width*height*4)throw Error('画像サイズが一致しません。');
+    probe(data);
+    const change=untilScan>0&&changed(data);
+    scan.detailed=untilScan===0||change;
+    if(scan.detailed) {
+      previous=detect(data);
+      baseline.set(counts);
+      // Recheck the next 100 ms after a transition, then resume 500 ms cadence.
+      untilScan=change?1:5;
+    }
+    untilScan--;
+    return previous;
+  };
+  scan.detailed=false;
+  return scan;
+}
+
+// Keep the original three OCR candidates first. Reserve additional slots
+// for increasingly distant observations without retaining a frame history.
+export function sampleSlot(count:number) {
+  if(count===1)return 0;
+  if(count>=2&&(count&(count-1))===0)return 1;
+  if(count<5)return -1;
+  const level=Math.log2(count/5);
+  return Number.isInteger(level)?2+level%8:-1;
+}
+
+export async function readWithRetry<T>(samples:readonly T[],read:(sample:T)=>Promise<string>) {
+  const frames:string[]=[];
+  for(const sample of samples) {
+    frames.push(await read(sample));
+    if(frames.length>=3){
+      const votes=frames.filter(Boolean);
+      if(new Set(votes).size>1||votes.length>=2)break;
+    }
+  }
+  return frames;
 }
 
 // Small coloured decorations and very thin lines cause false simultaneous lights.
